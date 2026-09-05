@@ -1,0 +1,235 @@
+{
+  "meta": {
+    "model_name": "X Money Unit Economics Model",
+    "version": "1.0.0",
+    "calibrated_against": "X Money 支付体系对比分析 v1.2 (2026-09-05)",
+    "description": "基准参数集。除标注 status=public 的字段外，其余均为示意性假设，不代表 X Money 实际经营数据。",
+    "conventions": {
+      "rate_format": "小数，0.06 表示 6%",
+      "period": "年度，除显式标注 _3y 为三年累计",
+      "currency": "USD"
+    }
+  },
+
+  "product": {
+    "user_apy": {
+      "value": 0.06,
+      "unit": "rate",
+      "status": "public",
+      "source": "X Money 官方条款（6% APY）",
+      "confidence": "high",
+      "note": "官方宣传口径。若改为分层 APY / 余额上限，需切换 nonlinear_apy 模式"
+    },
+    "premium_annual_fee": {
+      "value": 395,
+      "unit": "usd_per_year",
+      "status": "public_conflicted",
+      "source": "x.com 订阅页 Premium+ 年费；另有 $168 版本流传",
+      "confidence": "medium",
+      "alternatives": [395, 168],
+      "note": "信源冲突。v1.2 按 $395 建模，附录 C 说明 $168 情形。改此值会同时影响净贡献、覆盖点与 ROI"
+    },
+    "premium_tier_fee": {
+      "value": 96,
+      "unit": "usd_per_year",
+      "status": "public",
+      "source": "X Premium 档年费",
+      "confidence": "medium",
+      "note": "对应覆盖点 $1,600 = 96 / 6%"
+    },
+    "cashback_nominal": {
+      "value": 0.03,
+      "unit": "rate",
+      "status": "public",
+      "source": "X Money 卡 nominal 返现率",
+      "confidence": "high",
+      "note": "名义承诺值，非实际生效值"
+    },
+    "cashback_effective": {
+      "value": 0.03,
+      "unit": "rate",
+      "status": "assumed",
+      "source": "假设：未考虑 MCC 排除与上限",
+      "confidence": "low",
+      "note": "★ 全模型最敏感参数。v1.2 结论：决定单位经济的不是 APY 而是此值。基准情景 3%，情景 D 取 1%"
+    },
+    "ltv_horizon_years": {
+      "value": 3,
+      "unit": "years",
+      "status": "assumed",
+      "source": "报告 LTV 口径",
+      "confidence": "medium",
+      "note": "★ 所有 LTV / 补贴类指标必须统一到同一期间，否则重演 v1.1 的 8.5x 期间错配"
+    }
+  },
+
+  "funding": {
+    "funding_yield": {
+      "value": 0.04,
+      "unit": "rate",
+      "status": "assumed",
+      "source": "v1.2 校准值。锚定联邦基金利率上沿",
+      "confidence": "medium",
+      "market_anchors": {
+        "fed_funds_target": "3.50%-3.75%",
+        "best_hysa_apy": 0.0421,
+        "us_avg_savings_apy": 0.0038
+      },
+      "sensitivity": [0.035, 0.04, 0.045, 0.05],
+      "note": "v1.1 用 5%，v1.2 下修至 4.0%。净息差由 1% 扩至 2%，金融成本翻倍"
+    }
+  },
+
+  "payments": {
+    "interchange_rate": {
+      "value": 0.005,
+      "unit": "rate",
+      "status": "assumed",
+      "source": "Durbin 受限档保守估算",
+      "confidence": "medium",
+      "alternatives": {
+        "regulated": 0.005,
+        "exempt": 0.011
+      },
+      "note": "豁免档实测约 1.10%（Visa 0.80% + $0.15，均笔 $50）。发行行资产 <$10B 时适用"
+    },
+    "avg_ticket": {
+      "value": 50,
+      "unit": "usd",
+      "status": "assumed",
+      "source": "Durbin 费率测算口径",
+      "confidence": "low",
+      "note": "用于从固定费+比例费换算成有效费率"
+    },
+    "annual_txn_count": {
+      "value": 400,
+      "unit": "count",
+      "status": "assumed",
+      "source": "由年消费 $20,000 / 均笔 $50 推出",
+      "confidence": "low"
+    }
+  },
+
+  "costs": {
+    "ops_cost_annual": {
+      "value": 50,
+      "unit": "usd_per_year",
+      "status": "assumed",
+      "source": "银行/运营/风控合计示意值",
+      "confidence": "low",
+      "note": "含 BaaS 合作银行分成、客服、争议处理"
+    },
+    "risk_cost_annual": {
+      "value": 0,
+      "unit": "usd_per_year",
+      "status": "assumed",
+      "source": "v1.2 未单列；此处预留以便升级为 Risk-Adjusted Contribution",
+      "confidence": "none",
+      "note": "报告 5.5 指出应从 Gross 升级为 Risk-Adjusted。填入实际风控/欺诈/争议成本后可启用"
+    }
+  },
+
+  "value": {
+    "eco_value_annual": {
+      "value": 100,
+      "unit": "usd_per_year",
+      "status": "assumed",
+      "source": "Creator / Ads 增量价值示意值",
+      "confidence": "low",
+      "note": "★ 属间接经济价值，不可直接当现金收入。全口径 ROI 计算时应剔除"
+    },
+    "ltv_base_3y": {
+      "value": 1500,
+      "unit": "usd",
+      "status": "assumed",
+      "source": "普通 X Premium 用户（无 X Money）3 年价值",
+      "confidence": "low"
+    },
+    "ltv_money_3y": {
+      "value": 2350,
+      "unit": "usd",
+      "status": "assumed",
+      "source": "X Money Premium+ 用户 3 年价值",
+      "confidence": "low"
+    },
+    "ltv_incremental_3y": {
+      "value": 850,
+      "unit": "usd",
+      "status": "assumed_unverified",
+      "source": "= ltv_money_3y - ltv_base_3y",
+      "confidence": "low",
+      "note": "★ 存在 $1,315-$1,615 未解释残差（见 5.3.1）。$850 应视为乐观情景而非基准情景"
+    }
+  },
+
+  "behavior": {
+    "avg_balance": {
+      "value": 10000,
+      "unit": "usd",
+      "status": "assumed",
+      "source": "报告基准情景",
+      "confidence": "low",
+      "note": "不可得数据。户均余额与长尾分布无公开来源"
+    },
+    "annual_spend": {
+      "value": 20000,
+      "unit": "usd",
+      "status": "assumed",
+      "source": "报告基准情景（= 400 笔 x $50）",
+      "confidence": "low"
+    },
+    "primary_account_ratio": {
+      "value": 0.5,
+      "unit": "rate",
+      "status": "assumed",
+      "source": "主账户 vs 第二钱包占比，无公开数据",
+      "confidence": "none",
+      "note": "报告 7.x：主账户与第二钱包的经济价值差异巨大，是最大未量化变量"
+    }
+  },
+
+  "policy": {
+    "min_subsidy_roi": {
+      "value": 5.0,
+      "unit": "ratio",
+      "status": "assumed",
+      "source": "资本配置门槛示意值",
+      "confidence": "low",
+      "note": "用于 Optimal Subsidized Balance。非盈亏线，是效率约束"
+    },
+    "target_cashback_headroom": {
+      "value": 0.0,
+      "unit": "rate",
+      "status": "derived",
+      "source": "= affordable_cashback_rate - cashback_effective",
+      "confidence": "n/a",
+      "note": "小于 0 即意味着当前返现率不可持续"
+    }
+  },
+
+  "coverage": {
+    "active_states": {
+      "value": 41,
+      "unit": "count",
+      "status": "public",
+      "source": "州监管机构名录（41 州 + DC）",
+      "confidence": "high"
+    },
+    "ny_ma_live": {
+      "value": false,
+      "unit": "bool",
+      "status": "public",
+      "source": "截至 2026-09 纽约州与马萨诸塞州未上线",
+      "confidence": "high",
+      "note": "两州约占美国人口 8%"
+    },
+    "eu_uk_licence_status": {
+      "value": "none_public",
+      "unit": "string",
+      "status": "public",
+      "source": "截至 2026-08 未见 EMI / MiCA 申请公开提交记录",
+      "confidence": "medium",
+      "note": "v1.2 对评审报告『已确认 EU/UK 扩张』的更正"
+    }
+  }
+}

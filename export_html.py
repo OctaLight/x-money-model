@@ -1,0 +1,307 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""模型输出 → 自包含 HTML 报告（无外部依赖）
+
+用法：
+    python export_html.py                       # 用默认 baseline
+    python export_html.py --csv data/xxx.csv     # 用观测数据
+    python export_html.py --out report.html      # 指定输出路径
+
+输出是单文件 HTML，可在任意浏览器打开、转发、上传。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+
+from src import params as P
+from src import engine as E
+from src import scenarios as S
+from src import ingest as I
+
+
+def html_escape(s) -> str:
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def fmt_money(v) -> str:
+    if v is None:
+        return '<span class="nil">无解</span>'
+    if v < 0:
+        return f'<span class="neg">${-v:,.0f}</span>'
+    return f"${v:,.0f}"
+
+
+def fmt_pct(v, d=2) -> str:
+    if v is None:
+        return '<span class="nil">无解</span>'
+    return f"{v*100:.{d}f}%"
+
+
+def fmt_ratio(v, d=2) -> str:
+    if v is None:
+        return '<span class="nil">无解</span>'
+    return f"{v:.{d}f}×"
+
+
+def render(base: dict, flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
+    r = E.compute_point(flat)
+    css = """
+    :root { --bg:#f8f9fa; --fg:#1a1a1a; --muted:#666; --line:#e2e6ea;
+            --accent:#3b82f6; --neg:#dc2626; --pos:#16a34a; --warn:#d97706; }
+    * { box-sizing: border-box; }
+    body { margin:0; padding:32px; background:var(--bg); color:var(--fg);
+           font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,
+           "PingFang SC","Microsoft Yahei",sans-serif; font-size:14px; line-height:1.6; }
+    .wrap { max-width:980px; margin:0 auto; background:white; padding:36px;
+            border-radius:12px; box-shadow:0 1px 3px rgba(0,0,0,0.06); }
+    h1 { margin:0 0 4px; font-size:28px; }
+    h2 { margin:36px 0 16px; font-size:18px; padding-bottom:8px;
+         border-bottom:2px solid var(--line); }
+    h3 { margin:24px 0 12px; font-size:15px; color:#374151; }
+    .meta { color:var(--muted); font-size:12px; margin-bottom:8px; }
+    table { width:100%; border-collapse:collapse; margin:12px 0; font-size:13px; }
+    th, td { padding:8px 12px; text-align:right; border-bottom:1px solid var(--line); }
+    th:first-child, td:first-child { text-align:left; }
+    thead th { background:#f1f5f9; font-weight:600; color:#475569; }
+    .neg { color:var(--neg); font-weight:600; }
+    .pos { color:var(--pos); font-weight:600; }
+    .nil { color:var(--muted); font-style:italic; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:4px;
+             font-size:11px; font-weight:600; }
+    .badge-c { background:#fee2e2; color:var(--neg); }
+    .badge-h { background:#ffedd5; color:var(--warn); }
+    .badge-m { background:#fef3c7; color:#a16207; }
+    .badge-l { background:#e0f2fe; color:#0369a1; }
+    .footnote { font-size:11px; color:var(--muted); margin-top:8px; }
+    .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+    .box { background:#f8fafc; border:1px solid var(--line); border-radius:8px;
+           padding:16px; }
+    .kpi { font-size:24px; font-weight:700; margin:4px 0; }
+    .kpi-label { font-size:11px; color:var(--muted); text-transform:uppercase;
+                 letter-spacing:0.05em; }
+    code { background:#f1f5f9; padding:1px 6px; border-radius:3px; font-size:12px; }
+    .formula { font-family:"JetBrains Mono",monospace; background:#f8fafc;
+               border:1px solid var(--line); padding:12px 16px; border-radius:6px;
+               margin:8px 0; font-size:13px; }
+    """
+    body = []
+    body.append(f'<div class="wrap">')
+    body.append(f'<h1>X Money 单位经济模型 — 输出报告</h1>')
+    body.append(f'<div class="meta">模型 v{meta["version"]} · 校准 {meta["calibrated_against"]}'
+                f' · 生成时间 {meta["generated_at"]}</div>')
+
+    # KPI 行
+    body.append('<div class="grid2">')
+    body.append('<div class="box"><div class="kpi-label">基线情景 净贡献</div>'
+                f'<div class="kpi">{fmt_money(r["net_contribution"])}</div>'
+                '<div class="footnote">Premium+$395 − 净息差 − Cashback + IC − Ops</div></div>')
+    body.append('<div class="box"><div class="kpi-label">全口径 Subsidy ROI</div>'
+                f'<div class="kpi">{fmt_ratio(r["subsidy_roi_full"])}</div>'
+                '<div class="footnote">ann LTV ÷ (NFC + Cashback + Ops)。&lt; 1 即补贴换不回 1 美元</div></div>')
+    body.append('<div class="box"><div class="kpi-label">可承受返现率上限</div>'
+                f'<div class="kpi">{fmt_pct(r["affordable_cashback_rate"])}</div>'
+                '<div class="footnote">当前 3% 名义 vs 上限。缺口 <code>cashback_headroom</code></div></div>')
+    body.append('<div class="box"><div class="kpi-label">公司级均衡余额</div>'
+                f'<div class="kpi">{fmt_money(r["break_even_balance"])}</div>'
+                '<div class="footnote">非余额净收益 ÷ (APY − Funding)。&lt; 0 时无解</div></div>')
+    body.append('</div>')
+
+    # 单用户年度经济模型
+    body.append('<h2>1 · 单用户年度经济模型</h2>')
+    body.append('<table><thead><tr><th>项目</th><th>金额</th><th>备注</th></tr></thead><tbody>')
+    rows = [
+        ("Premium 收入",       r["subscription"],        "订阅"),
+        ("净金融成本",          -r["net_financial_cost"], f"利差 {fmt_pct(r['net_spread'])}"),
+        ("Interchange 收入",    r["interchange_revenue"],  f"费率 {fmt_pct(r['interchange_rate'])}"),
+        ("Cashback 成本",      -r["cashback_cost"],       f"生效 {fmt_pct(r['cashback_effective'])}"),
+        ("Ops 成本",           -r["ops_cost"],            "运营/银行"),
+        ("Risk 成本",          -r["risk_cost"],            "风控/欺诈（当前为 0，可升级）"),
+        ("Eco 价值(非现金)",    r["eco_value"],            "Creator / Ads 增量"),
+    ]
+    for name, amt, note in rows:
+        cls = "neg" if amt < 0 else ""
+        body.append(f'<tr><td>{name}</td><td class="{cls}">{fmt_money(amt)}</td><td>{note}</td></tr>')
+    body.append(f'<tr style="font-weight:600;background:#f8fafc">'
+                f'<td>年度净贡献</td><td>{fmt_money(r["net_contribution"])}</td>'
+                f'<td>含 Eco 价值</td></tr>')
+    body.append('</tbody></table>')
+
+    # 公式索引
+    body.append('<h2>2 · 公式索引（与报告 v1.2 一致）</h2>')
+    body.append('<h3>5.3 净金融成本</h3>')
+    body.append('<div class="formula">NFC = balance × (APY − Funding Yield) '
+                f'= {flat["behavior.avg_balance"]:,.0f} × {fmt_pct(r["net_spread"])} '
+                f'= {fmt_money(r["net_financial_cost"])}</div>')
+    body.append('<h3>5.7 公司级均衡余额（v1.2 修正）</h3>')
+    body.append('<div class="formula">BE_company = (Subscription + IC + Eco − Cashback − Ops − Risk) '
+                '÷ (APY − Funding Yield)</div>')
+    body.append('<div class="footnote">原报告写 $825÷1% = $8,250 是 10 倍算术错误，'
+                '且分子来源不明。本模型要求 non_balance_net &gt; 0 才存在正 BE，否则判定无解。</div>')
+    body.append('<h3>8.4 用户覆盖点（Premium+）</h3>')
+    body.append('<div class="formula">BE_user = Subscription ÷ APY '
+                f'= {flat["product.premium_annual_fee"]:.0f} ÷ {flat["product.user_apy"]:.2%} '
+                f'= {fmt_money(r["premium_coverage_point"])}</div>')
+    body.append('<h3>8.5 Subsidy ROI 双口径</h3>')
+    body.append('<div class="formula">ROI_narrow = ann Inc LTV ÷ NFC = '
+                f'{flat["value.ltv_incremental_3y"]:.0f}/{flat["product.ltv_horizon_years"]} '
+                f'÷ {fmt_money(r["net_financial_cost"])} = {fmt_ratio(r["subsidy_roi_narrow"])}</div>')
+    body.append('<div class="formula">ROI_full = ann Inc LTV ÷ (NFC + Cashback + Ops) = '
+                f'{fmt_ratio(r["subsidy_roi_full"])}</div>')
+
+    # 四情景
+    body.append('<h2>3 · 四情景横向对比 (5.2)</h2>')
+    body.append('<table><thead><tr><th>情景</th><th>Yield</th><th>IC</th>'
+                '<th>Cashback</th><th>NFC</th><th>净贡献</th></tr></thead><tbody>')
+    for s in scs:
+        sr = s["result"]
+        cls = "neg" if sr["net_contribution"] < 0 else "pos"
+        body.append(f'<tr><td>{s["label"]}<div style="font-size:11px;color:var(--muted)">'
+                    f'{s["note"]}</div></td>'
+                    f'<td>{fmt_pct(sr["funding_yield"],1)}</td>'
+                    f'<td>{fmt_pct(sr["interchange_rate"],1)}</td>'
+                    f'<td>{fmt_pct(sr["cashback_effective"],1)}</td>'
+                    f'<td>{fmt_money(sr["net_financial_cost"])}</td>'
+                    f'<td class="{cls}">{fmt_money(sr["net_contribution"])}</td></tr>')
+    body.append('</tbody></table>')
+
+    # 敏感性矩阵
+    body.append('<h2>4 · Yield × Cashback 二维敏感性（公司级 BE）</h2>')
+    body.append('<table><thead><tr><th>Yield ↓ \\ CB →</th>')
+    for c in grid["rows"][0]["cells"]:
+        body.append(f'<th>{fmt_pct(c["cashback"],1)}</th>')
+    body.append('</tr></thead><tbody>')
+    for row in grid["rows"]:
+        body.append(f'<tr><td><b>{fmt_pct(row["funding_yield"],1)}</b></td>')
+        for c in row["cells"]:
+            body.append(f'<td>{fmt_money(c["value"])}</td>')
+        body.append('</tr>')
+    body.append('</tbody></table>')
+    body.append('<div class="footnote">空单元格 = 该参数组合下 non_balance_net 为负，公司级 BE 无解</div>')
+
+    # ROI 随 Yield
+    body.append('<h2>5 · Subsidy ROI 随 Yield 变化</h2>')
+    body.append('<table><thead><tr><th>Yield</th><th>利差</th><th>窄口径 ROI</th>'
+                '<th>全口径 ROI</th><th>Optimal Sub Balance</th><th>净贡献</th></tr></thead><tbody>')
+    for x in roi:
+        cls = "neg" if x["net_contribution"] < 0 else "pos"
+        body.append(f'<tr><td>{fmt_pct(x["funding_yield"],1)}</td>'
+                    f'<td>{fmt_pct(x["net_spread"],1)}</td>'
+                    f'<td>{fmt_ratio(x["roi_narrow"])}</td>'
+                    f'<td>{fmt_ratio(x["roi_full"])}</td>'
+                    f'<td>{fmt_money(x["optimal_subsidized_balance"])}</td>'
+                    f'<td class="{cls}">{fmt_money(x["net_contribution"])}</td></tr>')
+    body.append('</tbody></table>')
+
+    # 套利阶梯
+    body.append('<h2>6 · 套利用户阶梯（eco_value=0）</h2>')
+    body.append('<table><thead><tr><th>余额</th><th>NFC</th><th>净贡献</th>'
+                '<th>解读</th></tr></thead><tbody>')
+    for a in arb:
+        bal = a["scenario_balance"]
+        nfc = a["net_financial_cost"]
+        net = a["net_contribution"]
+        if net > 0:
+            verdict = "Premium 收入盖过息差，无套利风险"
+        elif bal <= 10_000:
+            verdict = "小户套利空间小，监控成本不高"
+        elif bal <= 100_000:
+            verdict = "中等套利，明显亏损"
+        else:
+            verdict = "大户套利，必须风控（余额上限 / MCC 排除）"
+        net_class = "pos" if net > 0 else "neg"
+        body.append(f'<tr><td>${bal:,.0f}</td>'
+                    f'<td>{fmt_money(nfc)}</td>'
+                    f'<td class="{net_class}">{fmt_money(net)}</td>'
+                    f'<td>{verdict}</td></tr>')
+    body.append('</tbody></table>')
+
+    # 健康度自检
+    body.append('<h2>7 · 模型健康度自检</h2>')
+    if health:
+        body.append('<table><thead><tr><th>级别</th><th>代码</th><th>说明</th></tr></thead><tbody>')
+        for w in health:
+            cls = f"badge-{w['level'][0]}" if w['level'] != 'critical' else "badge-c"
+            body.append(f'<tr><td><span class="badge {cls}">{w["level"].upper()}</span></td>'
+                        f'<td><code>{w["code"]}</code></td><td>{w["message"]}</td></tr>')
+        body.append('</tbody></table>')
+    else:
+        body.append('<p class="footnote">当前基线无警示 ✓</p>')
+
+    # footer
+    body.append('<h2>8 · 数据契约与可观测性</h2>')
+    body.append('<p style="font-size:13px">本模型的输入分两类：</p>')
+    body.append('<ul style="font-size:13px">')
+    body.append('<li><b>示意假设</b>：premium_revenue、cashback_rate、funding_yield、ecosystem_value、inc_ltv 等，'
+                'X 未公开，需定期根据公开数据回校。</li>')
+    body.append('<li><b>可观测</b>：用户数、消费额、披露的 interchange、Funding 收益率等，通过 '
+                '<code>data/observations_template.csv</code> 持续喂入。</li>')
+    body.append('</ul>')
+    body.append('<div class="footnote">本报告基于公开信息与示意假设建模，关键参数未经 X 官方确认，不构成投资建议。</div>')
+    body.append('</div>')
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>X Money 模型输出报告</title>
+<style>{css}</style>
+</head>
+<body>{''.join(body)}</body>
+</html>"""
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--baseline", default="config/baseline_params.json")
+    ap.add_argument("--csv", default=None)
+    ap.add_argument("--out", default="output/model_report.html")
+    args = ap.parse_args()
+
+    cfg = json.loads((ROOT / args.baseline).read_text(encoding="utf-8"))
+    flat = P.flatten(cfg)
+    issues = P.validate(flat)
+
+    source_label = "baseline_params.json"
+    if args.csv:
+        csv_path = (ROOT / args.csv) if not Path(args.csv).is_absolute() else Path(args.csv)
+        rows = I.read_observations(str(csv_path))
+        if rows:
+            latest = I.latest(rows)
+            overrides = {k: v for k, v in latest.items()
+                         if k not in ("as_of", "source", "confidence", "note")}
+            overrides["source"] = latest.get("source", "")
+            updated, log = P.apply_overrides(cfg, overrides)
+            flat = P.flatten(updated)
+            source_label = f"{latest.get('as_of')} ({latest.get('source')})"
+
+    scs = S.run_scenarios(flat)
+    grid = S.sensitivity_grid(flat, metric="break_even_balance")
+    roi = S.roi_by_yield(flat)
+    arb = S.arbitrage_ladder(flat)
+    r = E.compute_point(flat)
+    meta = {
+        "version": cfg["meta"].get("version", "1.0"),
+        "calibrated_against": cfg["meta"].get("calibrated_against", "v1.2"),
+        "generated_at": f"基线={source_label}",
+    }
+
+    html = render(cfg["meta"], flat, scs, grid, roi, arb, r["health"], meta)
+
+    out_path = (ROOT / args.out) if not Path(args.out).is_absolute() else Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(html, encoding="utf-8")
+    print(f"[OK] 报告已生成: {out_path} ({out_path.stat().st_size / 1024:.1f} KB)")
+    if issues:
+        print(f"[WARN] {len(issues)} 项参数校验问题: {issues}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

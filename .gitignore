@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editor
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Build / Output (output/ 保留在仓库中作演示用)
+# 但本地临时生成的文件不提交
+*.tmp
+*.bak
+
+# Secrets / local-only
+.env
+.env.local
+*.pem
+*.key
+
+# 排除实际的观测数据 (保留模板)
+data/observations_*.csv
+!data/observations_template.csv
+
+# 排除脚本运行临时文件
+/tmp/gh_*.json
