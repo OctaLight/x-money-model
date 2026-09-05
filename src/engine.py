@@ -7,8 +7,6 @@
 v1.1 犯过的最严重错误是「$850（3 年 LTV）÷ $100（1 年补贴）= 8.5×」，
 分子 3 年、分母 1 年。本引擎强制所有 LTV 口径先除以 ltv_horizon_years 折算为年化值，
 任何跨期指标都必须经 annualized_incremental_ltv() 取得，禁止直接使用 3 年原值。
-
-WorkBuddy generated.
 """
 
 from __future__ import annotations

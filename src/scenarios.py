@@ -1,8 +1,6 @@
 """情景与敏感性分析。
 
 预置情景来自报告 v1.2 第 5.2 / 5.7.1 节；敏感性网格用于回答「哪个参数真正决定成败」。
-
-WorkBuddy generated.
 """
 
 from __future__ import annotations

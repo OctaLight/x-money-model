@@ -7,8 +7,6 @@
 往 observations.csv 追加一行，重跑模型，看哪些结论翻转了。
 
 本层只负责读取与基本清洗，不做业务判断。
-
-WorkBuddy generated.
 """
 
 from __future__ import annotations

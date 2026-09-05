@@ -1,7 +1,6 @@
 # X Money 数据分析模型
 
 > 基于《X Money 战略与商业模式分析 v1.2》构建的**可复算、可持续喂数**的四层模型。
-> 文档头标注 © WorkBuddy（by WorkBuddy）
 
 ---
 

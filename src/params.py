@@ -5,8 +5,6 @@
 1. 参数以「值 + 元信息」存储（source / status / confidence），保证任何输出都能追溯到来源与可信度。
 2. 观测值（observations）优先于基准假设；覆盖时记录 override 日志，便于审计。
 3. 校验只做「量纲与合理性」检查，不做业务判断 —— 业务判断交给 engine 的健康度自检。
-
-WorkBuddy generated.
 """
 
 from __future__ import annotations
