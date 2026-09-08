@@ -28,7 +28,7 @@ x-money-model/
 ├── config/
 │   └── baseline_params.json           # 全部示意假设的单一来源（SoT）
 ├── data/
-│   └── observations_template.csv      # 观测数据（as_of, source, confidence + 可覆盖字段）
+│   └── observations_template.csv      # 观测数据模板（可覆盖列见 OBSERVATION_MAP）
 ├── src/
 │   ├── __init__.py
 │   ├── params.py                      # 参数层：定义、校验、覆盖
@@ -94,18 +94,29 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 
 ## 数据契约（什么是示意假设、什么是可观测）
 
+> 参数键名以 `config/baseline_params.json` 与 `src/params.py` 的 `OBSERVATION_MAP` 为唯一权威，本文档与其保持一致。
+
 ### 示意假设（不可得，需定期回校）
-- `premium_revenue`: Premium+ 年化收入（当前 $395，注：另有 $168 版本在流传）
-- `cashback_rate`: 名义与实际生效费率（3% 名义 vs 1–2% 实际）
-- `interchange_rate_effective`: 受 Durbin 限制的实测互换费率
-- `ecosystem_value`: 含蓄的间接经济价值
-- `inc_ltv`: 增量 LTV（需 X 不公开）
+- `premium_annual_fee`: Premium+ 年化收入（当前 $395，注：另有 $168 版本在流传）
+- `cashback_nominal` / `cashback_effective`: 名义与实际生效费率（3% 名义 vs 1–2% 实际）
+- `interchange_rate`: 受 Durbin 限制的实测互换费率
+- `eco_value_annual`: 含蓄的间接经济价值
+- `ltv_incremental_3y`: 增量 LTV（需 X 不公开）
 
 ### 可观测（X 披露后可直接覆盖）
-- `total_users`, `premium_users`, `avg_balance`
-- `tx_volume`, `cashback_paid`, `interchange_revenue`
-- `msm_share`, `ad_revenue`
-- `funding_yield_observed`（季度财报事件披露）
+
+`--csv` 观测文件按白名单覆盖，支持列（即 `OBSERVATION_MAP`，共 19 个）：
+
+| 类别 | 可覆盖列 |
+|---|---|
+| 利率/费率 | `user_apy`, `funding_yield`, `interchange_rate`, `cashback_nominal`, `cashback_effective` |
+| 收入/成本 | `premium_annual_fee`, `ops_cost_annual`, `risk_cost_annual`, `eco_value_annual` |
+| 行为/余额 | `avg_balance`, `annual_spend`, `avg_ticket`, `annual_txn_count` |
+| LTV | `ltv_base_3y`, `ltv_money_3y`, `ltv_incremental_3y`, `ltv_horizon_years` |
+| 策略/其他 | `primary_account_ratio`, `min_subsidy_roi` |
+
+> ⚠️ 白名单机制：不在上表的列会被忽略，运行时输出 `[WARN] 未知列` 提示（不会静默）。
+> 报告 v1.2 提及但暂未建模的量（如 `total_users` / `tx_volume` / `ad_revenue`）请先映射到上表，或扩展 `OBSERVATION_MAP`。
 
 ### 关键公开/半公开数据源
 - Cross River Bank Federal Reserve 数据（Durbin 豁免）

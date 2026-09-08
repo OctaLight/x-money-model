@@ -50,7 +50,7 @@ def fmt_ratio(v, d=2) -> str:
     return f"{v:.{d}f}×"
 
 
-def render(base: dict, flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
+def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
     r = E.compute_point(flat)
     css = """
     :root { --bg:#f8f9fa; --fg:#1a1a1a; --muted:#666; --line:#e2e6ea;
@@ -292,7 +292,7 @@ def main() -> int:
         "generated_at": f"基线={source_label}",
     }
 
-    html = render(cfg["meta"], flat, scs, grid, roi, arb, r["health"], meta)
+    html = render(flat, scs, grid, roi, arb, r["health"], meta)
 
     out_path = (ROOT / args.out) if not Path(args.out).is_absolute() else Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

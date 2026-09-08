@@ -68,6 +68,10 @@ def main() -> int:
             overrides = {k: v for k, v in latest.items()
                          if k not in ("as_of", "source", "confidence", "note")}
             overrides["source"] = latest.get("source", "")
+            unknown_cols = P.unknown_override_columns(overrides)
+            if unknown_cols:
+                print(f"\n[WARN] {len(unknown_cols)} 个 CSV 列无参数映射，将被忽略: "
+                      f"{', '.join(unknown_cols)}")
             updated, log = P.apply_overrides(cfg, overrides)
             flat = P.flatten(updated)
             print(f"\n[OBS] 已应用 {latest.get('as_of')} 观测 (source={latest.get('source')})")
@@ -167,7 +171,7 @@ def main() -> int:
               f"{r2['net_contribution']:>+10,.0f}")
 
     # ---------- 7. 套利用户 ----------
-    hr("7. 套利用户阶梯 ($X 余额 + $0 消费)")
+    hr("7. 套利用户阶梯 ($10K / $100K / $1M 余额 + $0 消费)")
     arb = S.arbitrage_ladder(flat)
     for a in arb:
         print(f"  ${a['scenario_balance']:>9,}  净 {fmt_m(a['net_contribution'])}   "

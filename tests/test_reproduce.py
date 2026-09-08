@@ -41,7 +41,6 @@ def test_param_loading() -> None:
     issues = P.validate(flat)
     chk("净息差为正 (6% - 4% = 2%)", flat["product.user_apy"] - flat["funding.funding_yield"], 0.02, 1e-6)
     chk("LTV 自洽 (2350-1500 = 850)", flat["value.ltv_money_3y"] - flat["value.ltv_base_3y"], 850, 1e-6)
-    chk("LTV 残差应为 0", issues.count("LTV不自洽") == 0, 1, 0) if False else None
     if issues:
         print(f"  [PARAM WARN] {len(issues)} 项: {issues}")
 

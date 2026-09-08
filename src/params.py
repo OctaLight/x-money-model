@@ -47,9 +47,6 @@ OBSERVATION_MAP = {
     "min_subsidy_roi": "policy.min_subsidy_roi",
 }
 
-BOOL_FIELDS = {"ny_ma_live"}
-
-
 def load_params(path: str) -> dict:
     """读取基准参数配置。"""
     with open(path, "r", encoding="utf-8") as fh:
@@ -80,6 +77,18 @@ def meta(params: dict) -> dict:
                 "unit": spec.get("unit", ""),
             }
     return out
+
+
+def unknown_override_columns(overrides: dict) -> list:
+    """返回 overrides 中不在 OBSERVATION_MAP 的列名（按序）。
+
+    用于告警：CSV 里出现文档承诺但代码无映射的列时，应明确提示而不是静默忽略。
+    "source" 仅为审计字段（记录覆盖来源），不计入未知列。
+    """
+    return sorted(
+        col for col in overrides
+        if col != "source" and col not in OBSERVATION_MAP
+    )
 
 
 def apply_overrides(params: dict, overrides: dict) -> tuple:

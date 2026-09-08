@@ -98,8 +98,21 @@ def test_apply_overrides() -> None:
     chk("空值无日志", len(log2), 0)
 
 
+def test_unknown_columns() -> None:
+    print("\n[TEST 5] unknown_override_columns：未知列告警（F1）")
+    chk("已知列不告警", P.unknown_override_columns(
+        {"funding_yield": "0.04", "avg_balance": "10000"}), [])
+    chk("source 不计入未知列", P.unknown_override_columns(
+        {"funding_yield": "0.04", "source": "10Q"}), [])
+    chk("未知列被识别并排序", P.unknown_override_columns(
+        {"total_users": "1000", "tx_volume": "2e6", "funding_yield": "0.04"}),
+        ["total_users", "tx_volume"])
+    chk("全部未知列", P.unknown_override_columns(
+        {"msm_share": "0.1", "ad_revenue": "50"}), ["ad_revenue", "msm_share"])
+
+
 def test_template_and_time_series() -> None:
-    print("\n[TEST 5] 模板 CSV 完整性 + time_series 集成")
+    print("\n[TEST 6] 模板 CSV 完整性 + time_series 集成")
     rows = I.read_observations(str(ROOT / "data/observations_template.csv"))
     chk("模板 3 行", len(rows), 3)
     chk("模板无 None 脏列（note 逗号已加引号）", all(None not in r for r in rows), True)
@@ -116,7 +129,7 @@ def test_template_and_time_series() -> None:
 
 def main() -> int:
     for t in (test_read_observations, test_validate_observations, test_diff,
-              test_apply_overrides, test_template_and_time_series):
+              test_apply_overrides, test_unknown_columns, test_template_and_time_series):
         t()
     print()
     print("=" * 70)

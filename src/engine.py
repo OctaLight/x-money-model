@@ -266,7 +266,7 @@ def fmt_money(v, digits=0):
         return "无解"
     if isinstance(v, float) and not math.isfinite(v):
         return "无解"
-    return "-" if v is None else ("$%s" % format(round(v, digits), ",.%df" % digits))
+    return "$%s" % format(round(v, digits), ",.%df" % digits)
 
 
 def fmt_pct(v, digits=2):
