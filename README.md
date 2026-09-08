@@ -22,6 +22,9 @@ x-money-model/
 ├── README.md                          # 本文档
 ├── main.py                            # 运行入口 + 回归校验
 ├── export_html.py                     # 模型输出 → 自包含 HTML 报告
+├── requirements.txt                   # 依赖声明（纯标准库，无第三方运行时依赖）
+├── .github/
+│   └── workflows/ci.yml               # CI：回归测试 + 喂数冒烟 + HTML 导出校验
 ├── config/
 │   └── baseline_params.json           # 全部示意假设的单一来源（SoT）
 ├── data/
@@ -30,12 +33,13 @@ x-money-model/
 │   ├── __init__.py
 │   ├── params.py                      # 参数层：定义、校验、覆盖
 │   ├── engine.py                      # 计算层：所有公式与口径（含 v1.2 修正）
-│   ├── scenarios.py                   # 情景层：四情景 + 敏感性矩阵
+│   ├── scenarios.py                   # 情景层：四情景 + 敏感性矩阵 + 时间序列
 │   └── ingest.py                      # 数据接入：CSV 读取、校验、diff
 ├── output/
 │   └── model_report.html              # export_html.py 的输出（每次重跑覆盖）
 └── tests/
-    └── test_reproduce.py              # 23 项断言，CI 接入用
+    ├── test_reproduce.py              # 23 项回归断言
+    └── test_ingest.py                 # 观测层测试：CSV 读取/校验/diff/覆盖集成
 ```
 
 ---
@@ -46,15 +50,20 @@ x-money-model/
 # 复现报告 v1.2 全部数字 + 自动回归校验
 python main.py
 
-# 用观测数据覆盖示意值
+# 用观测数据覆盖示意值 + 输出时间序列
 python main.py --csv data/your_quarterly_data.csv
 
 # 跳过回归断言（只想看数字）
 python main.py --no-assert
 
-# 单独跑回归测试
+# 单独跑回归测试（23 项断言）
 python tests/test_reproduce.py
+
+# 单独跑观测层测试（CSV 读取/校验/diff/覆盖）
+python tests/test_ingest.py
 ```
+
+CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部测试与喂数冒烟。
 
 ---
 
@@ -73,12 +82,12 @@ python tests/test_reproduce.py
 
 | 来源 | 公式 | 用途 |
 |---|---|---|
-| 5.2 | `npv = sub + eco + ic - nfc - cb - ops` | 单用户年度净贡献 |
+| 5.2 | `npv = sub + eco + ic - nfc - cb - ops - risk` | 单用户年度净贡献 |
 | 5.3 | `nfc = balance × (apy - funding_yield)` | 净资金成本（息差） |
-| 5.7 (修正) | `BE_company = (sub + ic + eco - cb - ops) / (apy - funding)` | 公司级均衡余额 |
+| 5.7 (修正) | `BE_company = (sub + ic + eco - cb - ops - risk) / (apy - funding)` | 公司级均衡余额 |
 | 8.4 | `BE_user = sub / apy` | 用户感知覆盖点 |
 | 8.4 | `Optimal_Sub_Balance = inc_LTV / (5 × ROI要求 × (apy - funding))` | 最优补贴余额 |
-| 8.5 双口径 | `ROI_narrow = inc_LTV / nfc`<br>`ROI_3y = inc_LTV_3y / nfc_3y`<br>`ROI_full = (inc_LTV - cb - ops) / nfc` | 补贴效率三口径 |
+| 8.5 双口径 | `ROI_narrow = ann inc_LTV / nfc`<br>`ROI_3y = inc_LTV_3y / nfc_3y`（分子分母同乘 3，与窄口径相等）<br>`ROI_full = ann inc_LTV / (nfc + cb + ops)` | 补贴效率三口径 |
 | Card 层警示 | `ic = tx × (0.21% + 0.05%×$50 + 1%) ≈ $100/yr` (Durbin)<br>`ic_exempt = tx × (0.15% + 0.8%) ≈ $220/yr` | 借记卡网络收入 |
 
 ---
@@ -130,11 +139,11 @@ python tests/test_reproduce.py
 - 单用户模型，未建模用户分层（cashback 重度套利 vs. 普通用户混合）
 - Premium+ 收入固定，未区分 Premium / Premium+ 两档
 - 无地理分层（NY/MA 未上线 vs. 已上线州的边际成本差异）
-- 时间维度暂以年度为单位，未做季度滚动
+- 时间维度以年度为口径；`--csv` 时输出各观测点的关键指标时间序列（CLI 文本形态，趋势图待下版）
 
 ### 推荐下个版本加入
 1. **用户异质性** — 按 `cashback_claim_rate` 把用户分三档（0%/50%/95%）
-2. **季度滚动** — 输入观测 CSV 后输出趋势图
+2. **季度滚动趋势图** — 在 HTML 报告中渲染时间序列图表（`scenarios.time_series()` 已提供）
 3. **监管路径** — EU EMI 牌照申请状态监测、MiCA 合规成本估算
 4. **竞品基准** — 自动接入 Chime / Robinhood / SoFi 公开利率表
 

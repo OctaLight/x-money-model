@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 
 from .engine import compute_arbitrage, compute_point
+from .params import OBSERVATION_MAP, _coerce
 
 # 报告 v1.2 第 5.2 节四情景。★ = v1.2 基准
 BUILTIN_SCENARIOS = {
@@ -124,30 +125,20 @@ def arbitrage_ladder(flat: dict, balances=(10000, 100000, 1000000), spend=0.0) -
 def time_series(flat: dict, observations: list) -> list:
     """把多个观测点串成时间序列，输出关键指标的演化。
 
-    observations 为 ingest 读出的行列表（按 as_of 升序）。
+    每个观测点独立覆盖基线 flat（互不累积），observations 为 ingest
+    读出的行列表（按 as_of 升序）。返回 [{as_of, source, result}]。
     """
-    from .params import apply_overrides
-
     out = []
     for obs in observations:
-        _, _ = None, None
         q = dict(flat)
-        for col, path in _OBS_MAP_ITEMS():
+        for col, path in OBSERVATION_MAP.items():
             raw = obs.get(col)
             if raw is None or raw == "":
                 continue
-            from .params import _coerce
-
             q[path] = _coerce(raw, q.get(path))
         res = compute_point(q)
         out.append({"as_of": obs.get("as_of"), "source": obs.get("source", ""), "result": res})
     return out
-
-
-def _OBS_MAP_ITEMS():
-    from .params import OBSERVATION_MAP
-
-    return OBSERVATION_MAP.items()
 
 
 def override_flat(flat: dict, overrides: dict) -> dict:

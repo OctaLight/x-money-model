@@ -1,4 +1,4 @@
 ﻿as_of,source,confidence,user_apy,funding_yield,premium_annual_fee,cashback_effective,interchange_rate,avg_balance,annual_spend,ops_cost_annual,eco_value_annual,note
 2025-12-31,X_Corp_10Q,medium,0.06,0.05,395,0.03,0.005,10000,20000,50,100,v1.1 baseline
 2026-06-30,X_Corp_10Q_FedReanchor,medium,0.06,0.045,395,0.03,0.005,12500,18000,50,100,FOMC cuts 25bp; avg balance +25%
-2026-09-05,reviewer_calibration,high,0.06,0.04,395,0.03,0.005,10000,20000,50,100,FOMC anchors at 3.50-3.75%, yield 4.0%
+2026-09-05,reviewer_calibration,high,0.06,0.04,395,0.03,0.005,10000,20000,50,100,"FOMC anchors at 3.50-3.75%, yield 4.0%"

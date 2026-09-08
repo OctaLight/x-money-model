@@ -62,6 +62,7 @@ def main() -> int:
                 print("\n[CSV WARN]")
                 for i in val_issues:
                     print("  -", i)
+            base_flat = dict(flat)          # 未覆盖基线：时间序列的起点
             latest = I.latest(rows)
             # 应用 override：跳过元字段
             overrides = {k: v for k, v in latest.items()
@@ -80,6 +81,17 @@ def main() -> int:
                 print(f"\n[DIFF] {last['from_date']} → {last['to_date']} 的字段变化:")
                 for k, v in last["changed"].items():
                     print(f"        · {k}: {v['from']} → {v['to']}")
+            # 时间序列：每个观测点基于基线独立覆盖，展示关键指标演化
+            ts = S.time_series(base_flat, rows)
+            if ts:
+                print("\n[TS] 观测时间序列（关键指标演化，各点独立覆盖基线）:")
+                print(f"  {'as_of':<12}{'净贡献':>10}{'NFC':>10}{'覆盖点':>10}{'公司级BE':>12}")
+                for t in ts:
+                    tr = t["result"]
+                    be = tr.get("break_even_balance")
+                    print(f"  {t['as_of']:<12}{tr['net_contribution']:>+10,.0f}"
+                          f"{tr['net_financial_cost']:>+10,.0f}"
+                          f"{tr['premium_coverage_point']:>10,.0f}{fmt_m(be):>12}")
 
     # ---------- 1. 默认情景基线（v1.2 校准假设）----------
     r = E.compute_point(flat)
@@ -108,15 +120,17 @@ def main() -> int:
     hr("2. 三个平衡点并列对比")
     print(f"  用户覆盖点  $395 / 6% APY              : ${r['premium_coverage_point']:,.0f}")
     print(f"  Premium 档覆盖点  $96 / 6%            : ${flat['product.premium_tier_fee']/flat['product.user_apy']:,.0f}")
-    print(f"  公司级均衡点  (sub+ic+eco-cb-ops)/利差 : {fmt_m(r['break_even_balance'])}")
+    print(f"  公司级均衡点  (sub+ic+eco-cb-ops-risk)/利差: {fmt_m(r['break_even_balance'])}")
     print(f"  → 三者无法同时满足是模型结构性特征，不是参数错误")
 
     # ---------- 3. Subsidy ROI 三口径 ----------
     hr("3. Subsidy ROI 多口径")
     print(f"  1 年窄口径 (ann LTV / NFC)        : {E.fmt_ratio(r['subsidy_roi_narrow']) if r['subsidy_roi_narrow'] else '无解'}")
-    print(f"  3 年口径 (LTV₃ / NFC₃)            : {E.fmt_ratio(r['subsidy_roi_narrow']/3 if r['subsidy_roi_narrow'] else None)}")
+    # 3 年口径 = LTV₃ / NFC₃ = (ann LTV × 3) / (NFC × 3) = ann LTV / NFC = 窄口径（分子分母同乘 3，比率不变）
+    print(f"  3 年口径 (LTV₃ / NFC₃)            : {E.fmt_ratio(r['subsidy_roi_narrow']) if r['subsidy_roi_narrow'] else '无解'}")
     print(f"  全口径 (ann LTV / (NFC+CB+Ops))   : {E.fmt_ratio(r['subsidy_roi_full']) if r['subsidy_roi_full'] else '无解'}")
-    print(f"  补贴回收期                       : {E.fmt_money(r['payback_years']) if r.get('payback_years') else '无解'} 年")
+    payback_str = f"{r['payback_years']:.1f} 年" if r.get("payback_years") else "无解"
+    print(f"  补贴回收期                       : {payback_str}")
 
     # ---------- 4. 四情景横向 ----------
     hr("4. 四情景横向对比 (5.2 v1.2)")
@@ -174,8 +188,11 @@ def main() -> int:
         return 0
 
     fails = []
+    n_checks = 0
 
     def chk(label, actual, expected, tol):
+        nonlocal n_checks
+        n_checks += 1
         ok = abs(actual - expected) <= tol
         mark = "OK  " if ok else "FAIL"
         print(f"  [{mark}] {label:<48} 实测 {actual:>+12,.2f}  期望 {expected:>+12,.2f} ±{tol}")
@@ -211,7 +228,7 @@ def main() -> int:
     if fails:
         print(f"\n  ✗ {len(fails)} 项断言失败: {fails}")
         return 1
-    print(f"\n  ✓ 全部 {11} 项期望值命中。模型与报告 v1.2 一致。")
+    print(f"\n  ✓ 全部 {n_checks} 项期望值命中。模型与报告 v1.2 一致。")
     return 0
 
 
