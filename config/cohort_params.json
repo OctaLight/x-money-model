@@ -1,11 +1,12 @@
 {
   "meta": {
     "model_name": "X Money Subscription & Cohort Economics Parameters",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "paired_with": ["config/baseline_params.json", "config/strict_params.json"],
-    "purpose": "v1.2.3 P2：订阅权益经济 + 五类用户群体加权模型。所有参数均为 assumed 示意值。",
+    "purpose": "v1.2.3 P2 / v1.2.4 P2 补齐：订阅权益经济 + 五类用户群体加权模型 + 盈亏平衡点 + 付费/免费对照 + 规模效应。所有参数均为 assumed 示意值。",
     "disclaimer": "用户数量/余额/消费/uplift 均无公开数据，全部为示意假设。填入真实分层数据前，输出只能作敏感性对照，不可作为 X Money 整体盈亏结论。",
     "changelog": [
+      "1.1.0 (2026-12-11): 补齐审查 P2 遗留项——用户侧 APY/Cashback/订阅费盈亏平衡点（含平台可承受 APY 数值解）、付费 vs 免订阅（含 DD 免订阅）收益对照、资金池规模效应（固定成本摊薄）、激励有效性三问验证。",
       "1.0.0 (2026-12-11): 初版。用户侧 Benefit/NetBenefit、平台侧 IncrementalValue 六项分解、五类用户(A-E)加权、资金池与平台整体净贡献。"
     ]
   },
@@ -39,6 +40,13 @@
       "value": 0.10, "unit": "rate", "status": "assumed", "confidence": "none",
       "source": "示意：免订阅用户返现档较低，消费提升较弱",
       "note": "DD 免订阅用户返现行为弱于付费用户。"
+    }
+  },
+  "global_assumptions": {
+    "platform_fixed_cost_annual": {
+      "value": 0, "unit": "usd", "status": "assumed", "confidence": "none",
+      "source": "示意：不随用户数缩放的平台固定成本（用于规模效应摊薄分析）",
+      "note": "默认 0 保证 v1.2.3 数值零回归；填入 >0 后规模效应分析展示人均贡献随用户数摊薄固定成本而变化。该值不进入 run_cohorts 的主口径汇总，仅在 scale_effect 中使用。"
     }
   },
   "cohorts": {

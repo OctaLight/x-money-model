@@ -114,7 +114,8 @@ def validate_values(rows: list) -> list:
                 continue
             if "%" in str(raw) and hi is not None:
                 val = val / 100.0
-            if lo is not None and not math.isfinite(val):
+            # 对所有字段无条件检查：若未来新增 lo=None 的字段，不得绕过有限数约束
+            if not math.isfinite(val):
                 issues.append("第 %d 行 %s=%r 非有限数值（NaN/Infinity 禁止）" % (i, col, raw))
                 continue
             if lo is not None and val < lo:

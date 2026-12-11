@@ -373,6 +373,68 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
                 '最伤路径在群体层面被放大。整体盈亏依赖真实分层数据，当前仅作结构性演示。'
                 '参数见 config/cohort_params.json。</div>')
 
+    # 7c-2 · 盈亏平衡点（v1.2.4 补齐）
+    body.append('<h2>7c-2 · 用户与平台盈亏平衡点（v1.2.4）</h2>')
+    body.append('<p class="footnote">NetBenefit = 余额×(APY−市场APY) + 消费×(返现−市场返现) − 订阅费。'
+                '临界值为 NetBenefit=0 的旋钮取值；平台可承受 APY 为增量价值归零的顶格利率（数值解）。</p>')
+    body.append('<table><thead><tr><th>类型</th><th>市场APY临界</th><th>市场返现临界</th>'
+                '<th>订阅费临界</th><th>平台可承受APY</th></tr></thead><tbody>')
+    def pct(v):
+        return '—' if v is None else f'{v*100:.2f}%'
+    for x in cr["break_even"]:
+        body.append(f'<tr><td>{x["cohort"]}</td><td>{pct(x["break_even_market_apy"])}</td>'
+                    f'<td>{pct(x["break_even_market_cashback"])}</td>'
+                    f'<td>{fmt_money(x["break_even_subscription_fee"])}</td>'
+                    f'<td>{pct(x["platform_break_even_apy"])}</td></tr>')
+    body.append('</tbody></table>')
+
+    # 7c-3 · 付费 vs 免费对照 + 激励有效性
+    pv = cr["paid_vs_free"]
+    dd = pv.get("dd_vs_paid_high_balance")
+    body.append('<h2>7c-3 · 付费 / 免订阅收益对照与激励有效性（v1.2.4）</h2>')
+    body.append('<table><thead><tr><th>群体</th><th>人数</th><th>人均全量贡献</th>'
+                '<th>人均增量价值</th><th>人均用户净惠</th></tr></thead><tbody>')
+    for key, label in (("paid", "付费订阅"), ("free", "免订阅（含长尾）"), ("dd_free", "其中：DD 免订阅拿 6%")):
+        g = pv[key]
+        body.append(f'<tr><td>{label}</td><td>{g["users"]:,}</td>'
+                    f'<td>{fmt_money(g["full_per_user"])}</td>'
+                    f'<td>{fmt_money(g["incremental_per_user"])}</td>'
+                    f'<td>{fmt_money(g["user_net_benefit_per_user"])}</td></tr>')
+    body.append('</tbody></table>')
+    if dd:
+        body.append(f'<div class="footnote">同余额对照：{dd["paid_label"]} {fmt_money(dd["paid_full_per_user"])}/人'
+                    f'（订阅 {fmt_money(dd["paid_fee"])}） vs {dd["dd_label"]} '
+                    f'{fmt_money(dd["dd_full_per_user"])}/人（订阅 {fmt_money(dd["dd_fee"])}） → '
+                    f'{"DD 免订阅更差" if dd["dd_worse"] else "DD 免订阅不差"}。</div>')
+    body.append(f'<div class="footnote">{pv["note"]}</div>')
+    ie = cr["incentive_effectiveness"]
+    body.append('<table><thead><tr><th>验证问题</th><th>结论</th><th>量化</th></tr></thead><tbody>')
+    body.append(f'<tr><td>高 APY 是否带来更多资金沉淀</td><td>{"是" if ie["apy_drives_deposits"] else "否"}</td>'
+                f'<td>增量余额 {fmt_money(ie["incremental_deposit_pool"])}；uplift 付费 '
+                f'{ie["balance_uplift_paid"]*100:.0f}% / DD 免订阅 {ie["balance_uplift_dd_free"]*100:.0f}%</td></tr>')
+    body.append(f'<tr><td>Cashback 是否提高消费</td><td>{"是" if ie["cashback_drives_spend"] else "否"}</td>'
+                f'<td>增量消费 {fmt_money(ie["incremental_payment_volume"])}；uplift 付费 '
+                f'{ie["spend_uplift_paid"]*100:.0f}% / DD 免订阅 {ie["spend_uplift_dd_free"]*100:.0f}%</td></tr>')
+    body.append(f'<tr><td>订阅权益能否覆盖订阅费</td><td>{"是" if ie["benefits_cover_fee"] else "否"}</td>'
+                f'<td>付费用户中 {ie["paid_cohorts_covered"]}/{ie["paid_cohorts_total"]} 类 NetBenefit&gt;0</td></tr>')
+    body.append('</tbody></table>')
+
+    # 7c-4 · 资金池规模效应
+    sc = cr["scale_effect"]
+    body.append('<h2>7c-4 · 资金池规模效应（v1.2.4）</h2>')
+    body.append('<table><thead><tr><th>规模倍数</th><th>用户数</th><th>资金池</th>'
+                '<th>全量净贡献</th><th>人均全量</th><th>每美元存款贡献</th></tr></thead><tbody>')
+    for p in sc["points"]:
+        body.append(f'<tr><td>{p["scale"]:.1f}x</td><td>{p["users"]:,.0f}</td>'
+                    f'<td>{fmt_money(p["deposit_pool"])}</td>'
+                    f'<td>{fmt_money(p["full_contribution"])}</td>'
+                    f'<td>{fmt_money(p["full_per_user"])}</td>'
+                    f'<td>{p["contribution_per_deposit_dollar"]:.4f}</td></tr>')
+    body.append('</tbody></table>')
+    body.append(f'<div class="footnote">固定成本 {fmt_money(sc["fixed_cost"])}；'
+                f'{"存在正向规模效应" if sc["positive_scale_effect"] else "无正向规模效应"}。'
+                f'{sc["note"]}</div>')
+
     body.append('<div class="footnote">数据来源边界见 data/PROVENANCE.md；严格参数定义见 config/strict_params.json。</div>')
 
     # footer

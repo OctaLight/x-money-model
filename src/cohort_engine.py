@@ -191,6 +191,194 @@ def cohort_full_contribution(cohort: dict, flat: dict, strict: dict) -> dict:
     }
 
 
+def _benefit_params(cohort_cfg: dict) -> dict:
+    """合并默认权益参数与配置覆盖。"""
+    benefit = {k: BENEFIT_DEFAULTS[k] for k in BENEFIT_DEFAULTS}
+    benefit.update(flatten_values(cohort_cfg.get("subscription_benefit", {})))
+    return benefit
+
+
+def user_break_even(cohort: dict, flat: dict, strict: dict, benefit: dict) -> dict:
+    """用户侧盈亏平衡点（审查 P2 第3项）。
+
+    由 NetBenefit = balance×(apy − market_apy) + spend×(cb − market_cashback) − fee = 0
+    解析出三个旋钮的临界值：
+      - 市场 APY 临界值：高于此值用户不再获益
+      - 市场返现临界值：高于此值用户不再获益
+      - 订阅费临界值：等于 Benefit（再高则用户不订阅）
+    另给出数值求解的「平台可承受 APY」：使平台增量价值归零的顶格 APY。
+    """
+    q = _cohort_flat(cohort, flat)
+    ub = user_benefit_economics(cohort, flat, strict, benefit)
+    balance = q["behavior.avg_balance"]
+    spend = q["behavior.annual_spend"]
+    apy, cb = ub["effective_apy"], ub["effective_cashback"]
+    fee = ub["subscription_fee"]
+    m_apy, m_cb = benefit["market_apy"], benefit["market_cashback"]
+
+    be_market_apy = (apy + (spend * (cb - m_cb) - fee) / balance) if balance > 0 else None
+    be_market_cb = (cb + (balance * (apy - m_apy) - fee) / spend) if spend > 0 else None
+    be_fee = ub["benefit"]
+
+    def platform_value_at(rate: float) -> float:
+        q2 = dict(flat)
+        q2["product.apy_tier1_rate"] = rate
+        q2["product.apy_tier2_rate"] = rate
+        return platform_incremental_value(cohort, q2, strict, benefit)["incremental_value"]
+
+    # 扫描 [0, 50%] 找符号翻转，再二分求根；无根返回 None
+    be_platform_apy = None
+    steps = 100
+    prev_x, prev_v = 0.0, platform_value_at(0.0)
+    for i in range(1, steps + 1):
+        x = 0.50 * i / steps
+        v = platform_value_at(x)
+        if (v > 0) != (prev_v > 0):
+            lo, hi = prev_x, x
+            sign_at_lo = prev_v > 0
+            for _ in range(60):
+                mid = (lo + hi) / 2.0
+                if (platform_value_at(mid) > 0) == sign_at_lo:
+                    lo = mid
+                else:
+                    hi = mid
+            be_platform_apy = (lo + hi) / 2.0
+            break
+        prev_x, prev_v = x, v
+
+    return {
+        "cohort": cohort.get("label", ""),
+        "effective_apy": apy,
+        "effective_cashback": cb,
+        "current_market_apy": m_apy,
+        "current_market_cashback": m_cb,
+        "current_fee": fee,
+        "break_even_market_apy": be_market_apy,
+        "break_even_market_cashback": be_market_cb,
+        "break_even_subscription_fee": be_fee,
+        "apy_headroom": (be_market_apy - m_apy) if be_market_apy is not None else None,
+        "cashback_headroom": (be_market_cb - m_cb) if be_market_cb is not None else None,
+        "fee_headroom": be_fee - fee,
+        "platform_break_even_apy": be_platform_apy,
+    }
+
+
+def paid_vs_free_comparison(rows: list) -> dict:
+    """付费订阅 vs 免订阅用户收益对照（审查 P2 第2项）。
+
+    D 类（DD 免订阅拿 6%）是 free 的真子集，单独列出以便与 A 类同余额付费用户对照。
+    """
+    def agg(subset: list) -> dict:
+        users = sum(r["users"] for r in subset)
+        full = sum(r["weighted"]["full_contribution"] for r in subset)
+        inc = sum(r["weighted"]["incremental_value"] for r in subset)
+        net_b = sum(r["weighted"]["user_net_benefit"] for r in subset)
+        pool = sum(r["weighted"]["deposit_pool"] for r in subset)
+        pay = sum(r["weighted"]["payment_volume"] for r in subset)
+        return {
+            "users": users,
+            "full_contribution": full,
+            "incremental_value": inc,
+            "user_net_benefit": net_b,
+            "deposit_pool": pool,
+            "payment_volume": pay,
+            "full_per_user": (full / users) if users else 0.0,
+            "incremental_per_user": (inc / users) if users else 0.0,
+            "user_net_benefit_per_user": (net_b / users) if users else 0.0,
+        }
+
+    by_key = {r["key"]: r for r in rows}
+    paid = [r for r in rows if r["subscribed"]]
+    free = [r for r in rows if not r["subscribed"]]
+    dd_free = [r for r in free if r["is_qualified"]]
+    result = {
+        "paid": agg(paid),
+        "free": agg(free),
+        "dd_free": agg(dd_free),
+        "free_vs_paid_full_per_user_gap": agg(free)["full_per_user"] - agg(paid)["full_per_user"],
+        "free_less_profitable_aggregate": agg(free)["full_per_user"] < agg(paid)["full_per_user"],
+    }
+    if "A" in by_key and "D" in by_key:
+        a, d = by_key["A"], by_key["D"]
+        dd_worse = d["full"]["net_contribution_strict"] < a["full"]["net_contribution_strict"]
+        result["dd_vs_paid_high_balance"] = {
+            "paid_label": a["label"], "dd_label": d["label"],
+            "paid_full_per_user": a["full"]["net_contribution_strict"],
+            "dd_full_per_user": d["full"]["net_contribution_strict"],
+            "dd_worse": dd_worse,
+            "paid_fee": a["user"]["subscription_fee"],
+            "dd_fee": d["user"]["subscription_fee"],
+            "dd_user_net_benefit": d["user"]["net_benefit"],
+        }
+        # 审查第四部分的问题：「免费工资直存用户是否反而比付费用户更容易产生亏损？」
+        # 必须用同等余额的 A vs D 回答；免费群体整体平均会被 E 类低余额长尾稀释，不能直接比较。
+        result["free_less_profitable"] = dd_worse
+        result["note"] = ("免费群体整体人均亏损小于付费群体，是因为 E 类低余额长尾稀释；"
+                          "同等余额下 D 类（DD 免订阅拿 6%）比 A 类（付费）更差，"
+                          "审查所指的『更容易亏损』以此同口径对照为准。")
+    else:
+        result["free_less_profitable"] = result["free_less_profitable_aggregate"]
+        result["note"] = "缺少同余额付费/免订阅配对，退化为群体整体对照。"
+    return result
+
+
+def incentive_effectiveness(rows: list, benefit: dict) -> dict:
+    """激励有效性：审查第四部分提出的三个验证问题。"""
+    inc_balance = sum(r["platform"]["incremental_balance"] for r in rows)
+    inc_spend = sum(r["platform"]["incremental_spend"] for r in rows)
+    paid = [r for r in rows if r["subscribed"]]
+    paid_benefit_covered = sum(1 for r in paid if r["user"]["worth_subscribing"])
+    return {
+        "apy_drives_deposits": inc_balance > 0,
+        "incremental_deposit_pool": inc_balance,
+        "balance_uplift_paid": benefit["balance_uplift_paid"],
+        "balance_uplift_dd_free": benefit["balance_uplift_dd_free"],
+        "cashback_drives_spend": inc_spend > 0,
+        "incremental_payment_volume": inc_spend,
+        "spend_uplift_paid": benefit["spend_uplift_paid"],
+        "spend_uplift_dd_free": benefit["spend_uplift_dd_free"],
+        "benefits_cover_fee": paid_benefit_covered == len(paid) if paid else None,
+        "paid_cohorts_covered": paid_benefit_covered,
+        "paid_cohorts_total": len(paid),
+    }
+
+
+def scale_effect_analysis(rows: list, summary: dict, fixed_cost: float = 0.0,
+                          multipliers: tuple = (0.5, 1.0, 2.0, 5.0)) -> dict:
+    """资金池规模效应（审查第四部分第5问）。
+
+    仅缩放用户数（人均行为不变）；固定成本不随人数缩放，按用户数摊薄。
+    增量价值不受固定成本影响（基准与激励后均存在）。
+    """
+    points = []
+    users0 = summary["total_users"]
+    for m in multipliers:
+        users = users0 * m
+        pool = summary["deposit_pool"] * m
+        full = summary["full_total_contribution"] * m - fixed_cost
+        inc = summary["incremental_total_value"] * m
+        points.append({
+            "scale": m,
+            "users": users,
+            "deposit_pool": pool,
+            "full_contribution": full,
+            "incremental_value": inc,
+            "full_per_user": (full / users) if users else 0.0,
+            "contribution_per_deposit_dollar": (full / pool) if pool else 0.0,
+        })
+    by_scale = {p["scale"]: p for p in points}
+    base = by_scale.get(1.0, points[0])
+    largest = points[-1]
+    return {
+        "points": points,
+        "fixed_cost": fixed_cost,
+        "positive_scale_effect": largest["full_per_user"] > base["full_per_user"],
+        "full_per_user_change": largest["full_per_user"] - base["full_per_user"],
+        "note": ("固定成本为 0 时人均贡献线性不变，无正向规模效应；"
+                 "填入 >0 的固定成本后可观察摊薄带来的规模效应。"),
+    }
+
+
 def run_cohorts(flat: dict, strict: dict, cohort_cfg: dict) -> dict:
     """五类用户加权 + 资金池规模 + 平台整体净贡献（审查 P2 第三部分）。
 
@@ -200,8 +388,7 @@ def run_cohorts(flat: dict, strict: dict, cohort_cfg: dict) -> dict:
       - incremental_total：Σ users × 增量价值（权益激励本身的净效果）
       - user_net_benefit_total：Σ users × 用户侧 NetBenefit（用户实得实惠）
     """
-    benefit = {k: BENEFIT_DEFAULTS[k] for k in BENEFIT_DEFAULTS}
-    benefit.update(flatten_values(cohort_cfg.get("subscription_benefit", {})))
+    benefit = _benefit_params(cohort_cfg)
     cohorts = cohort_cfg.get("cohorts", {})
 
     rows = []
@@ -214,6 +401,8 @@ def run_cohorts(flat: dict, strict: dict, cohort_cfg: dict) -> dict:
             "key": key,
             "label": spec.get("label", key),
             "users": users,
+            "subscribed": bool(spec.get("subscribed")),
+            "is_qualified": bool(spec.get("is_qualified")),
             "note": spec.get("note", ""),
             "user": ub,
             "platform": pv,
@@ -236,20 +425,29 @@ def run_cohorts(flat: dict, strict: dict, cohort_cfg: dict) -> dict:
     user_benefit_total = sum(r["weighted"]["user_net_benefit"] for r in rows)
     avg_balance = (deposit_pool / total_users) if total_users else 0.0
 
+    summary = {
+        "total_users": total_users,
+        "deposit_pool": deposit_pool,
+        "payment_volume": payment_volume,
+        "avg_balance_per_user": avg_balance,
+        "full_total_contribution": full_total,
+        "incremental_total_value": incremental_total,
+        "user_net_benefit_total": user_benefit_total,
+        "full_per_user": (full_total / total_users) if total_users else 0.0,
+        "incremental_per_user": (incremental_total / total_users) if total_users else 0.0,
+        "profitable": full_total > 0,
+    }
+    # 审查 P2 要求的三项补充分析 + 第四部分三个验证问题（新增键，不改变既有口径）
+    break_even = [user_break_even(spec, flat, strict, benefit) for spec in cohorts.values()]
+    fixed_cost = float(flatten_values(cohort_cfg.get("global_assumptions", {}))
+                       .get("platform_fixed_cost_annual", 0.0))
     return {
         "rows": rows,
-        "summary": {
-            "total_users": total_users,
-            "deposit_pool": deposit_pool,
-            "payment_volume": payment_volume,
-            "avg_balance_per_user": avg_balance,
-            "full_total_contribution": full_total,
-            "incremental_total_value": incremental_total,
-            "user_net_benefit_total": user_benefit_total,
-            "full_per_user": (full_total / total_users) if total_users else 0.0,
-            "incremental_per_user": (incremental_total / total_users) if total_users else 0.0,
-            "profitable": full_total > 0,
-        },
+        "summary": summary,
+        "break_even": break_even,
+        "paid_vs_free": paid_vs_free_comparison(rows),
+        "incentive_effectiveness": incentive_effectiveness(rows, benefit),
+        "scale_effect": scale_effect_analysis(rows, summary, fixed_cost),
         "benefit_params": benefit,
         "disclaimer": "五类用户的数量/余额/消费/uplift 均为 assumed 示意值；整体盈亏结论依赖真实分层数据，当前仅作结构性演示。",
     }

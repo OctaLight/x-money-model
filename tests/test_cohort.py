@@ -1,4 +1,4 @@
-"""订阅权益经济 + 用户群体模型测试（v1.2.3 P2）。
+"""订阅权益经济 + 用户群体模型测试（v1.2.3 P2，v1.2.4 补齐遗留分析）。
 
 运行：python tests/test_cohort.py
 """
@@ -122,8 +122,79 @@ def test_cohort_aggregation() -> None:
         (rows["D"]["user"]["subscription_fee"], rows["A"]["user"]["subscription_fee"]), (0, 360))
 
 
+def test_break_even() -> None:
+    print("\n[TEST 4] 用户/平台盈亏平衡点（v1.2.4 P2 补齐）")
+    flat, strict, cc = base()
+    benefit = CE._benefit_params(cc)
+    spec = cc["cohorts"]["A"]
+    be = CE.user_break_even(spec, flat, strict, benefit)
+    # 解析解代回：把 market_apy 设为临界值，用户净惠应为 0
+    b2 = dict(benefit, market_apy=be["break_even_market_apy"])
+    chk("市场APY临界代回 NetBenefit=0", round(CE.user_benefit_economics(spec, flat, strict, b2)["net_benefit"], 4), 0, 0.01)
+    b3 = dict(benefit, market_cashback=be["break_even_market_cashback"])
+    chk("市场返现临界代回 NetBenefit=0", round(CE.user_benefit_economics(spec, flat, strict, b3)["net_benefit"], 4), 0, 0.01)
+    chk("订阅费临界 = Benefit", round(be["break_even_subscription_fee"], 2),
+        round(CE.user_benefit_economics(spec, flat, strict, benefit)["benefit"], 2), 0.01)
+    chk("订阅费临界 > 当前 360", be["break_even_subscription_fee"] > 360, True)
+    chk("市场APY有上行空间", be["apy_headroom"] > 0, True)
+    chk("市场返现有上行空间", be["cashback_headroom"] > 0, True)
+    # 平台可承受 APY：代回后增量价值应约等于 0
+    rate = be["platform_break_even_apy"]
+    chk("平台可承受 APY 存在", rate is not None and 0 < rate < 0.5, True)
+    q = dict(flat)
+    q["product.apy_tier1_rate"] = rate
+    q["product.apy_tier2_rate"] = rate
+    chk("平台临界 APY 代回增量≈0",
+        round(CE.platform_incremental_value(spec, q, strict, benefit)["incremental_value"], 2), 0, 1.0)
+    # E 类非合格用户：APY 不受顶格利率影响，无根
+    be_e = CE.user_break_even(cc["cohorts"]["E"], flat, strict, benefit)
+    chk("E 类平台无 APY 临界（非合格）", be_e["platform_break_even_apy"], None)
+
+
+def test_paid_vs_free() -> None:
+    print("\n[TEST 5] 付费 vs 免订阅收益对照（v1.2.4 P2 补齐）")
+    flat, strict, cc = base()
+    r = CE.run_cohorts(flat, strict, cc)
+    pv = r["paid_vs_free"]
+    chk("付费人数 = A+B+C", pv["paid"]["users"], 300000)
+    chk("免订阅人数 = D+E", pv["free"]["users"], 260000)
+    chk("DD 免订阅人数 = D", pv["dd_free"]["users"], 60000)
+    chk("群体整体：免费人均亏损更小（被 E 稀释）", pv["free_less_profitable_aggregate"], False)
+    chk("同余额 D 比 A 更差", pv["dd_vs_paid_high_balance"]["dd_worse"], True)
+    chk("审查结论采用同口径对照", pv["free_less_profitable"], True)
+    chk("附口径说明", bool(pv["note"]), True)
+    pair = pv["dd_vs_paid_high_balance"]
+    chk("D 订阅费 0 / A 订阅费 360", (pair["dd_fee"], pair["paid_fee"]), (0, 360))
+
+
+def test_incentive_and_scale() -> None:
+    print("\n[TEST 6] 激励有效性三问 + 资金池规模效应（v1.2.4 P2 补齐）")
+    flat, strict, cc = base()
+    r = CE.run_cohorts(flat, strict, cc)
+    ie = r["incentive_effectiveness"]
+    chk("高 APY 带来资金沉淀", ie["apy_drives_deposits"], True)
+    chk("增量余额 = Σ platform.incremental_balance",
+        round(ie["incremental_deposit_pool"], 2),
+        round(sum(x["platform"]["incremental_balance"] for x in r["rows"]), 2), 0.01)
+    chk("返现带来消费提升", ie["cashback_drives_spend"], True)
+    chk("付费权益覆盖订阅费 3/3", (ie["paid_cohorts_covered"], ie["paid_cohorts_total"]), (3, 3))
+    chk("付费侧覆盖结论", ie["benefits_cover_fee"], True)
+    sc = r["scale_effect"]
+    chk("规模点 0.5/1/2/5x", [p["scale"] for p in sc["points"]], [0.5, 1.0, 2.0, 5.0])
+    chk("默认固定成本 0 保证零回归", sc["fixed_cost"], 0.0, 1e-9)
+    chk("固定成本 0 → 人均贡献不随规模变化",
+        round(sc["points"][0]["full_per_user"], 4), round(sc["points"][-1]["full_per_user"], 4), 0.01)
+    chk("固定成本 0 → 无正向规模效应", sc["positive_scale_effect"], False)
+    rows = r["rows"]
+    summary = r["summary"]
+    scaled = CE.scale_effect_analysis(rows, summary, fixed_cost=1e8)
+    chk("固定成本 >0 → 出现正向规模效应", scaled["positive_scale_effect"], True)
+    chk("摊薄后人均贡献改善", scaled["full_per_user_change"] > 0, True)
+
+
 def main() -> int:
-    for t in (test_user_benefit, test_platform_incremental, test_cohort_aggregation):
+    for t in (test_user_benefit, test_platform_incremental, test_cohort_aggregation,
+              test_break_even, test_paid_vs_free, test_incentive_and_scale):
         t()
     print()
     print("=" * 70)

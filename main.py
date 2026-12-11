@@ -319,6 +319,38 @@ def main() -> int:
     print("  注：D 类（DD 免订阅拿 6%）用户净惠最高却零订阅费——最伤路径在群体层面被放大。")
     print("  五类用户参数均为 assumed 示意值，整体盈亏仅为结构性演示，非 X Money 实际经营结论。")
 
+    # ---------- 8c-2. 盈亏平衡点 / 付费免费对照 / 激励有效性 / 规模效应 ----------
+    hr("8c-2. 盈亏平衡点 · 付费/免费对照 · 激励有效性 · 规模效应（v1.2.4 补齐）")
+    be = cr["break_even"]
+    print(f"  {'类型':<22}{'市场APY临界':>14}{'市场返现临界':>14}{'订阅费临界':>14}{'平台可承受APY':>16}")
+    for x in be:
+        f = lambda v: "—" if v is None else f"{v*100:>13.2f}%"
+        f_fee = lambda v: f"{v:>13,.0f}"
+        print(f"  {x['cohort']:<22}{f(x['break_even_market_apy']):>14}"
+              f"{f(x['break_even_market_cashback']):>14}"
+              f"{f_fee(x['break_even_subscription_fee']):>14}"
+              f"{f(x['platform_break_even_apy']):>16}")
+    print("  注：临界值高于当前市场价格/订阅费时用户仍有净惠；平台可承受 APY 为增量价值归零的顶格利率。")
+    pv = cr["paid_vs_free"]
+    print(f"  付费 vs 免费：付费 {pv['paid']['users']:,} 人 人均全量 {fmt_m(pv['paid']['full_per_user'])} / "
+          f"免费 {pv['free']['users']:,} 人 人均全量 {fmt_m(pv['free']['full_per_user'])}")
+    dd = pv.get("dd_vs_paid_high_balance")
+    if dd:
+        print(f"  同余额对照：A 付费 {fmt_m(dd['paid_full_per_user'])} vs D 免订阅 {fmt_m(dd['dd_full_per_user'])}"
+              f" → {'D 更差' if dd['dd_worse'] else 'D 不差'}")
+    print(f"  {pv['note']}")
+    ie = cr["incentive_effectiveness"]
+    print(f"  激励有效性：高APY带来资金沉淀 {fmt_m(ie['incremental_deposit_pool'])} "
+          f"({'是' if ie['apy_drives_deposits'] else '否'})；"
+          f"返现带来消费增量 {fmt_m(ie['incremental_payment_volume'])} "
+          f"({'是' if ie['cashback_drives_spend'] else '否'})；"
+          f"付费用户权益覆盖订阅费 {ie['paid_cohorts_covered']}/{ie['paid_cohorts_total']}")
+    sc = cr["scale_effect"]
+    print(f"  规模效应（固定成本 {fmt_m(sc['fixed_cost'])}）："
+          + " → ".join(f"{p['scale']}x 人均 {fmt_m(p['full_per_user'])}" for p in sc["points"])
+          + f" → {'正向' if sc['positive_scale_effect'] else '无正向'}")
+    print(f"  {sc['note']}")
+
     # ---------- 9. 回归断言 ----------
     hr("9. 回归校验 (与 v1.2.0 report 基线期望值对比)")
     if args.no_assert:

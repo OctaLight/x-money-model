@@ -1,10 +1,11 @@
 # X Money 数据分析模型
 
 > 基于《X Money 战略与商业模式分析 v1.2》构建的**可复算、可持续喂数**的四层模型。  
-> **当前版本 1.2.3**（2026-12-11）：report 口径数值仍完全冻结。第四轮审查后三条主线全面落地——
+> **当前版本 1.2.4**（2026-12-11）：report 口径数值仍完全冻结。第四轮审查后三条主线全面落地——
 > **P0 数据安全闭环**：`main.py` / `export_html.py` 统一走 `ingest.load_and_validate_observations()`，缺日期行不再静默丢弃，NaN/Infinity 明确拒绝，消费-笔数-客单价严格一致性校验；
 > **P1 模型准确性**：Interchange 区分「监管上限」与「实际网络费率」（实际收入 = `min(网络费率, Reg II 上限)`）+ 法定豁免情形（政府卡/预付卡/小发行机构），Cashback 拆五段式（Earned/Redeemed/Expired/Reversed/Capped）；
-> **P2 商业模型闭环**：新增**订阅权益经济**（用户侧 Benefit/NetBenefit + 平台侧 IncrementalValue 六项分解）与**五类用户(A-E)群体加权模型**（资金池/支付额/平台整体净贡献）。默认参数保证 v1.2.1 数值零回归。
+> **P2 商业模型闭环**：新增**订阅权益经济**（用户侧 Benefit/NetBenefit + 平台侧 IncrementalValue 六项分解）与**五类用户(A-E)群体加权模型**（资金池/支付额/平台整体净贡献）。
+> **v1.2.4 补齐审查遗留**：用户/平台**盈亏平衡点**（市场 APY、市场返现、订阅费、平台可承受 APY）、**付费 vs 免订阅对照**（同余额 A vs D）、**资金池规模效应**与激励有效性三问。默认参数保证 v1.2.1 数值零回归。
 
 ---
 
@@ -49,7 +50,7 @@ x-money-model/
     ├── test_reproduce.py              # 33 项 report 口径回归断言
     ├── test_ingest.py                 # 67 项观测层（统一入口/缺日期/NaN/一致性）
     ├── test_strict.py                 # 116 项 strict（IC 上限/法定豁免/五段式/三口径）
-    └── test_cohort.py                 # v1.2.3：30 项订阅权益 + 群体经济
+    └── test_cohort.py                 # v1.2.3 / v1.2.4：58 项订阅权益 + 群体经济 + 盈亏平衡点 + 对照 + 规模效应
 ```
 
 ---
@@ -77,7 +78,7 @@ python main.py --no-assert
 python tests/test_reproduce.py   # 33 项 report 口径回归
 python tests/test_ingest.py      # 67 项观测层（统一入口/缺日期/NaN/一致性）
 python tests/test_strict.py      # 116 项 strict（IC 上限/法定豁免/五段式/三口径/阻断）
-python tests/test_cohort.py      # 30 项订阅权益 + 群体经济
+python tests/test_cohort.py      # 58 项订阅权益 + 群体经济 + 盈亏平衡点 + 对照 + 规模效应
 ```
 
 CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部测试与喂数冒烟。
@@ -165,6 +166,7 @@ strict 口径分项（`src/strict_engine.py`）横跨计算层与群体层，为
 
 | Tag | 日期 | 要点 |
 |---|---|---|
+| `v1.2.4` | 2026-12-11 | 补齐审查遗留（report 仍冻结）：用户/平台盈亏平衡点（市场 APY / 返现 / 订阅费 / 平台可承受 APY）、付费 vs 免订阅同余额对照（A vs D）、资金池规模效应（固定成本摊薄，默认 0）、激励有效性三问；`validate_values` 有限数检查无条件生效。默认数值零回归；test 67/116/58 |
 | `v1.2.3` | 2026-12-11 | 第四轮审查（report 仍冻结）：P0 统一 CSV 数据出口（两入口同一规则）/缺日期不丢弃/NaN-Inf 拒绝/一致性强校验；P1 IC 区分监管上限与实际网络费率 `min(网络,上限)` + 法定豁免 + Cashback 五段式；P2 订阅权益经济（Benefit/NetBenefit、IncrementalValue 六项）+ 五类用户(A-E)群体加权与资金池分析。默认数值零回归；test 67/116/30 |
 | `v1.2.1` | 2026-12-11 | strict 深化（report 仍冻结）：Durbin IC 重构为 Reg II 交易驱动模型（受限档 $50 交易 $0.40→$0.245）、标准化三口径对照表、CSV 校验阻断机制；strict 现金 −$661.23，headline 差额 −$571.23（标注为混合口径） |
 | `v1.2.0` | 2026-12-11 | 双轨口径：report 冻结 + strict 承载 9 项审查修正；净贡献现金口径 −$606.25（report −$90），差额 −$516.25 归因闭合；strict OSB $8,500→$2,833 |
@@ -246,9 +248,19 @@ strict 口径分项（`src/strict_engine.py`）横跨计算层与群体层，为
 
 CLI 第 8c 节 / HTML 第 7c 节展示。示意参数下整体为亏损、用户侧净惠为正——即用户拿到实惠但平台补贴未回本，D 类被放大。
 
+### v1.2.4 补齐：审查清单的 P2 遗留项
+前版已建群体模型，但审查要求的盈亏平衡点、付费/免费对照与规模效应尚未单独建模，本版补齐（report 与 strict 口径、默认数值均不变）：
+
+1. **盈亏平衡点**（`user_break_even`）：由 `NetBenefit = 0` 解析出三个用户侧临界值——市场 APY、市场返现、订阅费；另用二分法求「平台增量价值归零」的顶格 APY。示意参数下 A 类订阅费临界 $2,031（当前 $360）、市场 APY 临界 5.34%（当前市场 2%），平台可承受 APY 仅 4.35%——**用户尚有空间，平台空间很小**。
+2. **付费 vs 免订阅对照**（`paid_vs_free_comparison`）：付费 A/B/C 与免订阅 D/E 分组汇总。**群体平均不可直接比较**：免费组人均全量贡献 −$432 优于付费组 −$1,177，是被 E 类低余额长尾稀释；同余额配对 A（付费）−$1,360 vs D（DD 免订阅）−$1,730，才回答审查所问「免订阅是否更容易亏损」——**是**。
+3. **资金池规模效应**（`scale_effect_analysis`）：按 0.5/1/2/5x 缩放用户数，固定成本不随人数缩放而摊薄。`platform_fixed_cost_annual` 默认 **0**，因此当前人均贡献线性不变、**无正向规模效应**；填入真实固定成本后可观察摊薄效果。该参数不进入主口径汇总。
+4. **激励有效性三问**（`incentive_effectiveness`）：高 APY 带来资金沉淀（增量余额 +$37,385）、Cashback 带来消费提升（增量消费 +$10,273）、付费用户权益 3/3 覆盖订阅费——均给出布尔结论与 uplift 参数。
+
+CLI 第 8c-2 节 / HTML 第 7c-2 至 7c-4 节展示；`tests/test_cohort.py` 从 30 增至 58 项。
+
 ### 当前版本局限
 - strict 与群体模型参数均为示意值，填入真实经营数据前只能作敏感性对照
-- 五类用户的人数/余额/消费/uplift 为单一示意值，未做分布建模
+- 五类用户的人数/余额/消费/uplift 为单一示意值，未做分布建模；盈亏平衡点与规模效应同样依赖这些示意假设
 - 订阅收入使用单一基准值，未完整区分 Premium / Super / Ultra 多档
 - 地理差异仅标记 NY 零利率，未完整建模各州边际成本差异
 - 时间维度以年度为口径；`--csv` 输出各观测点的时间序列（CLI 文本形态，趋势图待下版）
@@ -259,7 +271,7 @@ CLI 第 8c 节 / HTML 第 7c 节展示。示意参数下整体为亏损、用户
 - `GEO_SCENARIOS`：US-合格 / NY（0% 利率）/ NY-非合格
 - `SENSITIVITY_SCENARIOS`：CB 高/基准/低（3%/2%/1%）、Sub $395/$360/$0
 - **最伤路径归因**：`scenarios.dd_free_breakdown(flat)` 拆解免订阅缺口 −$360；**严格口径归因**：`strict_engine.dual_view(flat, strict)` 输出双轨对照与五项差额归因
-- CLI 中显示为第 4b/4b-2/4c/4d/8b 节；编程接口 `scenarios.run_all_extended(flat)` / `strict_engine.dual_view()`
+- CLI 中显示为第 4b/4b-2/4c/4d/8b/8c/8c-2 节；编程接口 `scenarios.run_all_extended(flat)` / `strict_engine.dual_view()` / `cohort_engine.run_cohorts()`
 
 ### 口径说明（避免误用）
 - **funding_yield / asset_yield / NFC 三者不可互换**：`funding_yield` 是资金收益基准 / 机会成本锚点（report 口径用于息差与 OSB）；`asset_yield` 是 strict 口径资产负债表上的**实际资产端收益率**；`NFC` 是资产负债表实际净资金成本（利息支出 − 净资产收益 + 附属成本）。strict 的 NFC 不再直接用 `funding_yield`，该参数仅保留给 OSB 利差计算。

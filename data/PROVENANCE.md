@@ -81,3 +81,12 @@
   `redemption_ratio` / `expired_ratio` / `reversal_ratio` 均为 `assumed`；
   `regulated_base_per_txn` / `regulated_proportional` 等 Reg II 字段为 `public`（12 CFR 235.9），
   但"监管上限"与"实际网络费率"必须区分，前者不是后者。
+
+## 六、v1.2.4 新增数据的来源边界
+
+- `config/cohort_params.json` 的 `global_assumptions.platform_fixed_cost_annual` 为 `assumed` 示意值，
+  默认 **0**（不进入主口径汇总，仅用于规模效应摊薄分析）。填入真实固定成本前，规模效应结论只能作结构性演示。
+- 盈亏平衡点（市场 APY / 市场返现 / 订阅费临界值）与"平台可承受 APY"均由上述 assumed 参数解析或数值求解得出，
+  是**模型内部临界值**，不是 X Money 公开承诺或市场报价。
+- 付费 vs 免订阅对照须使用同余额配对（A vs D）；群体整体平均受 E 类低余额长尾影响，不可直接回答
+  "免订阅是否更容易亏损"。
