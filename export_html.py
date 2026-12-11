@@ -98,9 +98,10 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
     body.append(f'<div class="meta">模型 v{meta["version"]} · 校准 {meta["calibrated_against"]}'
                 f' · 生成时间 {meta["generated_at"]}</div>')
 
-    # KPI 行
+    # KPI 行（v1.2.1：明确标注 report 口径，strict 结果见 7b 节）
+    body.append('<div class="footnote" style="margin:-4px 0 10px">以下 KPI 均为 <b>report 口径</b>（冻结基线，含全量订阅与 Eco）；strict 口径见第 7b 节双轨对照。</div>')
     body.append('<div class="grid2">')
-    body.append('<div class="box"><div class="kpi-label">基线情景 净贡献</div>'
+    body.append('<div class="box"><div class="kpi-label">基线情景 净贡献（report）</div>'
                 f'<div class="kpi">{fmt_money(r["net_contribution"])}</div>'
                 f'<div class="footnote">Premium ${flat["product.premium_annual_fee"]:,.0f} − 净息差 − Cashback + IC − Ops</div></div>')
     body.append('<div class="box"><div class="kpi-label">全口径 Subsidy ROI</div>'
@@ -271,6 +272,20 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
     body.append('<h2>7b · 双轨口径对照：report（冻结） vs strict（9 项修正）</h2>')
     body.append('<p class="footnote">report 口径复现报告 v1.2，保持不变；strict 口径承载 2026-12-11 审查的 9 项修正。'
                 'strict 参数均为 assumed 示意值，仅作结构化保守建模对照，非实际经营数据。</p>')
+    # v1.2.1：标准化三口径对照（解决 headline 混合口径不可比）
+    st = dv["standardized"]
+    body.append('<h3>标准化三口径对照（同口径可比）</h3>')
+    body.append('<table><thead><tr><th>对比口径</th><th>report</th><th>strict</th><th>差额</th></tr></thead><tbody>')
+    for row in st["rows"]:
+        cls = "neg" if row["delta"] < 0 else "pos"
+        body.append(f'<tr><td>{row["caliber"]}</td><td>{fmt_money(row["report"])}</td>'
+                    f'<td>{fmt_money(row["strict"])}</td>'
+                    f'<td class="{cls}">{fmt_money(row["delta"])}</td></tr>')
+    body.append('</tbody></table>')
+    body.append(f'<p class="footnote">现金对现金：strict 低 {fmt_money(st["cash_gap"])}；'
+                f'综合对综合：strict 低 {fmt_money(st["strategic_gap"])}。'
+                f'下方 headline 差额 {fmt_money(dv["headline"]["delta"])} 是 <b>strict 现金净贡献 − report 综合净贡献</b>'
+                f'（混合口径，不可直接当同口径模型误差）。</p>')
     body.append('<table><thead><tr><th>指标</th><th>report 口径</th><th>strict 口径</th><th>差额</th></tr></thead><tbody>')
     body.append(f'<tr><td>年度净贡献（现金口径）</td><td>{fmt_money(dv["headline"]["net_contribution_report"])}</td>'
                 f'<td>{fmt_money(dv["headline"]["net_contribution_strict"])}</td>'
@@ -287,7 +302,8 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
          f'{fmt_money(nf["nfc_strict"])}（利息{fmt_money(nf["interest_paid"])}−资产收益{fmt_money(nf["asset_return"])}'
          f'+银行分成{fmt_money(nf["bank_share"])}+附加{fmt_money(nf["ancillary_total"])}）'),
         ("2 · IC 交换费", fmt_money(ic["ic_report"]),
-         f'{fmt_money(ic["ic_strict"])}（比例+固定费−退款−拒付−分成；受限/豁免双口径）'),
+         f'{fmt_money(ic["ic_strict"])}（Reg II 每笔 0.21+0.0005×金额+反欺诈；受限/豁免按发行机构资产判定；'
+         f'退款/拒付按网络结算冲回；分成后置）'),
         ("3 · 返现成本", fmt_money(cb["cashback_report"]),
          f'{fmt_money(cb["cashback_strict"])}（有效费率 {fmt_pct(cb["effective_rate_strict"])}；合格×名义×领取×类别）'),
         ("4 · 订阅归因", f'{fmt_money(sub["total_subscription"])} 全额',

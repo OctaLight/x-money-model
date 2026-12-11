@@ -99,10 +99,12 @@ def unknown_override_columns(overrides: dict) -> list:
     )
 
 
-def apply_overrides(params: dict, overrides: dict) -> tuple:
+def apply_overrides(params: dict, overrides: dict, strict: bool = False) -> tuple:
     """用观测值覆盖基准参数。
 
     返回 (新参数副本, 覆盖日志)。空值（None / ""）不覆盖。
+    strict=True 时用 _coerce_strict：非法布尔/非数值直接抛 ValueError（v1.2.1 阻断机制）。
+    默认 False 保留宽松行为以兼容历史调用与测试。
     """
     new_params = copy.deepcopy(params)
     log = []
@@ -116,8 +118,12 @@ def apply_overrides(params: dict, overrides: dict) -> tuple:
         if section not in new_params or key not in new_params[section]:
             log.append({"field": path, "skipped": True, "reason": "未知参数"})
             continue
-        value = _coerce(raw, new_params[section][key].get("value"))
-        old = new_params[section][key].get("value")
+        current = new_params[section][key].get("value")
+        try:
+            value = _coerce_strict(raw, current) if strict else _coerce(raw, current)
+        except ValueError as exc:
+            raise ValueError("参数 %s（CSV 列 %s）: %s" % (path, csv_col, exc))
+        old = current
         if value == old:
             continue
         new_params[section][key]["value"] = value

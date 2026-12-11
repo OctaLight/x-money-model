@@ -1,8 +1,12 @@
 {
   "meta": {
     "model_name": "X Money Strict Caliber Parameters",
-    "version": "1.0.0",
-    "purpose": "严格口径参数集：承载 2026-12-11 审查提出的 9 项修正。与 baseline_params.json（report 口径）完全隔离，互不覆盖。",
+    "version": "1.1.0",
+    "purpose": "严格口径参数集：承载 2026-12-11 审查提出的 9 项修正及 v1.2.1 深化。与 baseline_params.json（report 口径）完全隔离，互不覆盖。",
+    "changelog": [
+      "1.1.0 (2026-12-11): Durbin IC 重构为交易驱动模型——受限档按 Reg II 每笔上限 0.21+0.0005×金额+0.01 反欺诈（public 监管公式），豁免档标注为示意发行行费率表（非通用规则）；新增 regime/issuer_assets/exemption_threshold/fraud_eligible/chargeback_fee_per_case 参数；受限/豁免由资产规模判定；退款按笔冲回、拒付按笔固定费、分成后置。",
+      "1.0.0 (2026-12-11): 初版，承载 9 项审查修正的 strict 口径参数。"
+    ],
     "disclaimer": "所有字段均为 assumed 示意值，用于演示结构化的保守建模方法，不代表 X Money 实际经营数据。填入真实数据前，strict 输出只能作为敏感性对照，不可作为结论。",
     "paired_with": "config/baseline_params.json"
   },
@@ -39,40 +43,70 @@
     }
   },
   "interchange": {
-    "regulated_rate": {
-      "value": 0.005, "unit": "rate", "status": "assumed", "confidence": "medium",
-      "source": "Durbin 受限档比例费率",
-      "note": "修正问题2：与固定费、退款率、分成并列，而非单一综合费率。"
+    "regime": {
+      "value": "auto", "unit": "enum", "status": "assumed", "confidence": "none",
+      "source": "示意：auto = 按发行机构资产规模自动判定（默认 500B>10B → regulated 受限档）。可设为 regulated/exempt 显式覆盖。",
+      "note": "v1.2.1：Durbin 判定由发行机构资产规模+法定条件驱动，不由合作银行名称决定；auto 依据 issuer_assets_billion_usd 与门槛判定。"
+    },
+    "issuer_assets_billion_usd": {
+      "value": 500.0, "unit": "usd_billion", "status": "assumed", "confidence": "none",
+      "source": "示意：发行机构合并资产规模（$500B，远大于 $10B 门槛）",
+      "note": "Regulation II 覆盖门槛为合并资产 >$10B 的发行机构（含附属机构）；低于门槛或符合法定豁免者不受费率上限约束。此为情景输入，非合作银行名称。"
+    },
+    "durbin_exemption_threshold_billion_usd": {
+      "value": 10.0, "unit": "usd_billion", "status": "public", "confidence": "high",
+      "source": "12 CFR 235.3(b) covered issuer 门槛：合并资产 >$10 亿? 实为 >$10B（$10 billion）",
+      "note": "判定受覆盖发行机构门槛；阈值会随法规调整，此为示意值，使用前请核对现行 eCFR。"
+    },
+    "regulated_base_per_txn": {
+      "value": 0.21, "unit": "usd_per_txn", "status": "public", "confidence": "high",
+      "source": "12 CFR 235.9(b)(1)(i) 2026 现行基础上限：每笔 $0.21",
+      "note": "v1.2.1 核心修正：受限档 = base + proportional×Txn + fraud_adj，按每笔计算，不再是 0.5%×总额+固定费。"
+    },
+    "regulated_proportional": {
+      "value": 0.0005, "unit": "rate_of_txn_amount", "status": "public", "confidence": "high",
+      "source": "12 CFR 235.9(b)(1)(ii)：交易金额的 0.05%（0.0005）",
+      "note": "示例：$50 交易 → 0.0005×$50 = $0.025；基础 $0.21 → 合计 $0.235。"
+    },
+    "regulated_fraud_adjustment": {
+      "value": 0.01, "unit": "usd_per_txn", "status": "public", "confidence": "medium",
+      "source": "12 CFR 235.9(b)(2)：符合条件可加每笔 $0.01 反欺诈调整",
+      "note": "仅当发行机构满足欺诈防护计划条件时适用；示例 $50 交易上限 $0.235+$0.01=$0.245。"
+    },
+    "fraud_adjustment_eligible": {
+      "value": true, "unit": "bool", "status": "assumed", "confidence": "none",
+      "source": "示意：假设发行机构满足反欺诈调整条件",
+      "note": "不满足时置 false，受限档每笔上限降为 $0.235。"
     },
     "exempt_rate": {
-      "value": 0.008, "unit": "rate", "status": "assumed", "confidence": "medium",
-      "source": "Durbin 豁免档比例费率（Visa 0.80%）",
-      "note": "修正问题2：豁免档比例部分，固定费另计。"
+      "value": 0.008, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：豁免档发行行费率表中的比例部分（如 Visa 某档 0.80%）",
+      "note": "豁免档不受 Reg II 上限约束，须用实际适用的 Visa/MC 发行行费率表；此处仅示意输入，不是通用规则。"
     },
-    "fixed_fee_per_txn": {
-      "value": 0.15, "unit": "usd_per_txn", "status": "assumed", "confidence": "medium",
-      "source": "Visa 每笔固定费 $0.15",
-      "note": "修正问题2：report 口径的 1.1% 已含固定费换算，strict 拆开计算。"
+    "exempt_fixed_per_txn": {
+      "value": 0.15, "unit": "usd_per_txn", "status": "assumed", "confidence": "none",
+      "source": "示意：豁免档费率表每笔固定部分（如 $0.15）",
+      "note": "与 exempt_rate 共同构成示意发行行费率表，真实数据须来自具体发行行合同。"
     },
     "refund_rate": {
       "value": 0.02, "unit": "rate", "status": "assumed", "confidence": "none",
-      "source": "示意：退款率",
-      "note": "修正问题2：退款冲减 interchange 收入。"
+      "source": "示意：退款交易笔数占比",
+      "note": "v1.2.1：退款冲回按网络结算规则——只冲回被退交易对应的 interchange，而非按总收入比例扣减。"
     },
     "chargeback_rate": {
       "value": 0.005, "unit": "rate", "status": "assumed", "confidence": "none",
-      "source": "示意：拒付率",
-      "note": "修正问题2：拒付冲减 interchange 收入。"
+      "source": "示意：拒付交易笔数占比",
+      "note": "v1.2.1：拒付冲回按每笔拒付固定金额（chargeback_fee_per_case），非按总收入比例。"
+    },
+    "chargeback_fee_per_case": {
+      "value": 25.0, "unit": "usd_per_case", "status": "assumed", "confidence": "none",
+      "source": "示意：每笔拒付的网络罚款/手续费（Visa/MC 通常 $15–$100 区间）",
+      "note": "v1.2.1 新增：拒付成本按笔计，更符合网络结算实际；真实值依网络规则与商户协议。"
     },
     "partner_share": {
       "value": 0.50, "unit": "rate", "status": "assumed", "confidence": "none",
       "source": "示意：发卡行/项目合作方的收入分成比例",
-      "note": "修正问题2：0.5% / 1.1% 是交易费率，不是到账收入；须扣分成。"
-    },
-    "durbin_exempt": {
-      "value": false, "unit": "bool", "status": "assumed", "confidence": "none",
-      "source": "示意：默认受限档；发行行资产 <$10B 时置 true",
-      "note": "修正问题2：Durbin 适用条件取决于发行行资产规模等监管规则，非合作银行名称。"
+      "note": "v1.2.1：分成在 interchange 净额算出后单独扣除，不混入费率本身。"
     }
   },
   "cashback": {

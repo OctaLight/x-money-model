@@ -8,7 +8,7 @@ from __future__ import annotations
 import copy
 
 from .engine import compute_arbitrage, compute_point
-from .params import OBSERVATION_MAP, _coerce
+from .params import OBSERVATION_MAP, _coerce, _coerce_strict
 
 # 报告 v1.2 第 5.2 节四情景（保留兼容）。★ = 历史基准
 BUILTIN_SCENARIOS = {
@@ -297,12 +297,16 @@ def run_all_extended(flat: dict) -> dict:
     }
 
 
-def time_series(flat: dict, observations: list) -> list:
+def time_series(flat: dict, observations: list, strict: bool = False) -> list:
     """把多个观测点串成时间序列，输出关键指标的演化。
 
     每个观测点独立覆盖基线 flat（互不累积），observations 为 ingest
     读出的行列表（按 as_of 升序）。返回 [{as_of, source, result}]。
+
+    v1.2.1：strict=True 时用 _coerce_strict，非法布尔/数值直接抛 ValueError，
+    不再静默转成 False 或沿用旧值。默认 False 保留历史兼容。
     """
+    coerce = _coerce_strict if strict else _coerce
     out = []
     for obs in observations:
         q = dict(flat)
@@ -310,7 +314,7 @@ def time_series(flat: dict, observations: list) -> list:
             raw = obs.get(col)
             if raw is None or raw == "":
                 continue
-            q[path] = _coerce(raw, q.get(path))
+            q[path] = coerce(raw, q.get(path))
         res = compute_point(q)
         out.append({"as_of": obs.get("as_of"), "source": obs.get("source", ""), "result": res})
     return out

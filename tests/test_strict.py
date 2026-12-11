@@ -70,24 +70,35 @@ def test_nfc_balance_sheet() -> None:
 
 
 def test_ic_layers() -> None:
-    print("\n[TEST 3] 问题2：Interchange 分层 + Durbin 双口径")
+    print("\n[TEST 3] 问题2：Interchange 交易驱动 + Durbin 资产判定（v1.2.1）")
     flat, strict = base()
     ic = SE.ic_breakdown(20000, flat, strict)
+    # Durbin 判定由发行机构资产规模驱动，非合作银行名称
     chk("默认受限档", ic["durbin_exempt"], False)
+    chk("资产>门槛判为 covered", ic["covered_by_asset_size"], True)
     chk("交易笔数 = 400", int(ic["txn_count"]), 400)
-    chk("比例费 = 20000×0.5%", ic["used"]["gross_pct"], 100, 1)
-    chk("固定费 = 400×$0.15", ic["used"]["gross_fixed"], 60, 1)
-    chk("退款 = 160×2%", ic["used"]["refund"], 3.2, 0.01)
-    chk("拒付 = 160×0.5%", ic["used"]["chargeback"], 0.8, 0.01)
-    chk("合作方分成 = 156×50%", ic["used"]["partner_share_amount"], 78, 0.01)
-    chk("strict IC 到账 = 78", ic["ic_strict"], 78, 1)
+    chk("受限档每笔上限(50交易)=0.245", ic["regulated_per_txn"], 0.245, 1e-9)
+    chk("受限档年度 gross = 400×0.245", ic["used"]["gross"], 98, 0.01)
+    # 退款按被退交易 interchange 冲回；拒付按每笔固定费用
+    chk("退款 = 98×2%", ic["used"]["refund"], 1.96, 0.01)
+    chk("拒付笔数 = 400×0.5%", ic["used"]["chargeback_cases"], 2, 1e-9)
+    chk("拒付金额 = 2×$25", ic["used"]["chargeback"], 50, 0.01)
+    chk("分成后置 = 46.04×50%", ic["used"]["partner_share_amount"], 23.02, 0.01)
+    chk("strict IC 到账 = 23.02", ic["ic_strict"], 23.02, 0.01)
     chk("report IC = 100", ic["ic_report"], 100, 1)
-    chk("豁免档另一口径存在", ic["other_regime"]["net"] > ic["ic_strict"], True)
-    # 切换豁免档
-    s2 = dict(strict); s2["interchange.durbin_exempt"] = True
+    # 反直觉但正确：Reg II 上限使受限档 gross 远低于旧 0.5%+固定费模型
+    chk("受限档到账 < report", ic["ic_strict"] < ic["ic_report"], True)
+    # 切换到豁免档（发行行费率表 0.8%+$0.15）
+    s2 = dict(strict); s2["interchange.regime"] = "exempt"
     ic2 = SE.ic_breakdown(20000, flat, s2)
-    chk("切豁免档后费率 0.8%", ic2["used"]["rate"], 0.008, 1e-9)
+    chk("切豁免档后 regime", ic2["regime"], "exempt")
+    chk("豁免档每笔 = 0.15+0.8%×50", ic2["exempt_per_txn"], 0.55, 1e-9)
     chk("豁免档到账 > 受限档", ic2["ic_strict"] > ic["ic_strict"], True)
+    # 资产规模低于门槛 → 自动判为豁免（不由银行名决定）
+    s3 = dict(strict); s3["interchange.issuer_assets_billion_usd"] = 5.0
+    ic3 = SE.ic_breakdown(20000, flat, s3)
+    chk("小资产发行行判为豁免", ic3["covered_by_asset_size"], False)
+    chk("小资产自动用豁免档", ic3["regime"], "exempt")
 
 
 def test_cb_layers() -> None:
@@ -168,6 +179,22 @@ def test_data_validation() -> None:
     chk("严格 coerce 拒绝非法布尔", _raises(lambda: P._coerce_strict("maybe", True)), True)
     chk("严格 coerce 拒绝非数值", _raises(lambda: P._coerce_strict("abc", 0.05)), True)
     chk("宽松 coerce 仍兼容（隔离）", P._coerce("maybe", True), False)
+    # v1.2.1：真日期校验（拒绝 2026-99-99）
+    chk("真日期校验接受合法日", I.is_valid_date("2026-12-01"), True)
+    chk("真日期校验拒绝 2026-99-99", I.is_valid_date("2026-99-99"), False)
+    chk("真日期校验拒绝 2026-02-30", I.is_valid_date("2026-02-30"), False)
+    chk("结构校验捕获无效日期", len(I.validate_observations([dict(row, as_of="2026-99-99")])), 1)
+    # v1.2.1：apply_overrides / time_series 的 strict 开关真正生效
+    cfg = P.load_params(str(ROOT / "config/baseline_params.json"))
+    chk("apply_overrides strict 拒绝非法布尔",
+        _raises(lambda: P.apply_overrides(cfg, {"is_qualified": "maybe"}, strict=True)), True)
+    chk("apply_overrides 宽松仍转 False（隔离）",
+        P.apply_overrides(cfg, {"is_qualified": "maybe"}, strict=False)[0]["behavior"]["is_qualified"]["value"], False)
+    chk("time_series strict 拒绝非法布尔",
+        _raises(lambda: S.time_series(
+            P.flatten(cfg),
+            [dict(row, as_of="2026-12-01", is_qualified="maybe")],
+            strict=True)), True)
     # provenance 边界
     chk("provenance 不计入未知列", P.unknown_override_columns({"provenance": "illustrative", "funding_yield": "0.04"}), [])
     chk("PROVENANCE.md 存在", (ROOT / "data/PROVENANCE.md").exists(), True)
@@ -190,13 +217,35 @@ def test_gap_identity() -> None:
     r = SE.compute_strict(flat, strict)
     chk("gap_total = strict − report", r["gap_total"], r["net_contribution_strict"] - r["net_contribution_report"], 1e-6)
     chk("gap_total = 五项归因之和", r["gap_total"], sum(r["gap_items"].values()), 1e-6)
-    chk("gap_total = -516.25", round(r["gap_total"], 2), -516.25, 0.01)
+    chk("gap_total = -571.23 (v1.2.1 Reg II IC 后)", round(r["gap_total"], 2), -571.23, 0.01)
+    chk("IC 归因项 = -76.98", round(r["gap_items"]["ic_overstatement_vs_report"], 2), -76.98, 0.01)
+
+
+def test_standardized_comparison() -> None:
+    print("\n[TEST 10] 标准化三口径对照（v1.2.1 可比性问题）")
+    flat, strict = base()
+    dv = SE.dual_view(flat, strict)
+    st = dv["standardized"]
+    rows = {r["caliber"]: r for r in st["rows"]}
+    cash = rows["现金收入及成本"]
+    eco = rows["间接生态价值"]
+    strat = rows["综合价值（现金+生态）"]
+    # report 现金口径 = 净贡献 − 全量 eco
+    chk("report 现金口径 = -190", round(cash["report"], 2), -190.0, 0.01)
+    chk("strict 现金口径 = -661.23", round(cash["strict"], 2), -661.23, 0.01)
+    chk("report 间接生态 = 100", round(eco["report"], 2), 100.0, 0.01)
+    chk("strict 间接生态 = 50", round(eco["strict"], 2), 50.0, 0.01)
+    chk("现金对现金 gap = -471.23", round(st["cash_gap"], 2), -471.23, 0.01)
+    chk("综合对综合 gap = -521.23", round(st["strategic_gap"], 2), -521.23, 0.01)
+    chk("综合价值行 = 现金行 + 生态行", round(strat["report"], 2), round(cash["report"] + eco["report"], 2), 0.01)
+    chk("headline delta 标注为混合口径", st["headline_delta_is_mixed"], True)
+    chk("headline delta ≠ 同口径现金 gap", abs(dv["headline"]["delta"] - st["cash_gap"]) > 1, True)
 
 
 def main() -> int:
     for t in (test_isolation, test_nfc_balance_sheet, test_ic_layers, test_cb_layers,
               test_attribution, test_osb_period, test_nq_quadrants,
-              test_data_validation, test_gap_identity):
+              test_data_validation, test_gap_identity, test_standardized_comparison):
         t()
     print()
     print("=" * 70)

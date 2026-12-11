@@ -12,10 +12,22 @@
 from __future__ import annotations
 
 import csv
+import datetime
 import os
 import re
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def is_valid_date(s: str) -> bool:
+    """v1.2.1：真日期校验——YYYY-MM-DD 格式 + 日历有效性（拒绝 2026-99-99）。"""
+    if not isinstance(s, str) or not DATE_RE.match(s):
+        return False
+    try:
+        datetime.date.fromisoformat(s)
+        return True
+    except ValueError:
+        return False
 
 REQUIRED_COLUMNS = ("as_of", "source", "confidence")
 
@@ -42,8 +54,8 @@ def validate_observations(rows: list) -> list:
     seen = set()
     for i, row in enumerate(rows, start=1):
         as_of = row.get("as_of", "")
-        if not DATE_RE.match(as_of or ""):
-            issues.append("第 %d 行 as_of 格式应为 YYYY-MM-DD，当前：%r" % (i, as_of))
+        if not is_valid_date(as_of):
+            issues.append("第 %d 行 as_of 非有效日期（须为 YYYY-MM-DD 且日历有效），当前：%r" % (i, as_of))
         if as_of in seen:
             issues.append("第 %d 行 as_of 重复：%s（同一天多行请用 note 区分）" % (i, as_of))
         seen.add(as_of)

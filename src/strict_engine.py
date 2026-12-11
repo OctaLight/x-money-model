@@ -93,59 +93,113 @@ def nfc_breakdown(balance: float, apy: float, flat: dict, strict: dict) -> dict:
 
 
 def ic_breakdown(spend: float, flat: dict, strict: dict) -> dict:
-    """修正问题2：Interchange 从单一费率拆成受限/豁免双口径到账收入。
+    """v1.2.1 重构：Interchange 升级为交易类型 + 发行机构条件驱动模型。
+
+    Durbin 受限档（Regulation II / 12 CFR 235.9，按每笔计算）：
+        每笔上限 = base + proportional × 交易金额 + fraud_adj（符合条件）
+        示例 $50 交易：0.21 + 0.0005×50 + 0.01 = $0.245
+        注意：旧版 0.5%×总额 + $0.15 会给出 $0.40，明显高于监管上限。
+    豁免档：不受 Reg II 上限，用实际适用的 Visa/MC 发行行费率表（此处为示意输入）。
+
+    判定：由发行机构合并资产规模 vs 覆盖门槛 + 情景 regime 决定，不由合作银行名称决定。
+    冲回：退款按被退交易对应 interchange 冲回；拒付按每笔固定费用（网络结算口径）。
+    分成：在 interchange 净额算出后单独扣除，不混入费率。
 
     report: IC = spend × interchange_rate
-    strict: IC = spend × 比例费率 + 笔数 × 固定费 − 退款 − 拒付 − 合作方分成
     """
-    regulated_rate = strict["interchange.regulated_rate"]
-    exempt_rate = strict["interchange.exempt_rate"]
-    fixed_fee = strict["interchange.fixed_fee_per_txn"]
+    regime = str(strict["interchange.regime"]).strip().lower()
+    assets = strict["interchange.issuer_assets_billion_usd"]
+    threshold = strict["interchange.durbin_exemption_threshold_billion_usd"]
+    # Durbin 判定由发行机构合并资产规模驱动（非合作银行名称）：
+    #   资产 > 门槛 → covered issuer（受限）；资产 ≤ 门槛 → 法定豁免。
+    #   显式 regime=exempt/regulated 作为情景开关可覆盖资产判定。
+    covered_by_size = assets > threshold
+    if regime == "exempt":
+        exempt = True
+    elif regime == "regulated":
+        exempt = False
+    else:
+        exempt = not covered_by_size
+    if regime == "auto":
+        exempt = not covered_by_size
+
+    # 交易笔数 / 客单价
+    txn_count = flat.get("payments.annual_txn_count") or 0
+    avg_ticket = flat.get("payments.avg_ticket") or 0
+    if not txn_count and avg_ticket:
+        txn_count = spend / avg_ticket
+    if not txn_count:
+        txn_count = 1.0
+    if not avg_ticket:
+        avg_ticket = spend / txn_count
+
     refund_rate = strict["interchange.refund_rate"]
     chargeback_rate = strict["interchange.chargeback_rate"]
+    cb_fee = strict["interchange.chargeback_fee_per_case"]
     partner_share = strict["interchange.partner_share"]
-    exempt = bool(strict["interchange.durbin_exempt"])
 
-    rate_used = exempt_rate if exempt else regulated_rate
-    rate_other = regulated_rate if exempt else exempt_rate
-    txn_count = flat.get("payments.annual_txn_count") or 0
-    if not txn_count:
-        avg_ticket = flat.get("payments.avg_ticket") or 1
-        txn_count = spend / avg_ticket
+    def calc_regulated():
+        base = strict["interchange.regulated_base_per_txn"]
+        prop = strict["interchange.regulated_proportional"]
+        fraud = strict["interchange.regulated_fraud_adjustment"] \
+            if strict["interchange.fraud_adjustment_eligible"] else 0.0
+        per_txn = base + prop * avg_ticket + fraud
+        gross = txn_count * per_txn
+        return per_txn, gross
 
-    def calc(rate):
-        gross_pct = spend * rate
-        gross_fixed = txn_count * fixed_fee
-        gross = gross_pct + gross_fixed
+    def calc_exempt():
+        rate = strict["interchange.exempt_rate"]
+        fixed = strict["interchange.exempt_fixed_per_txn"]
+        per_txn = fixed + rate * avg_ticket
+        gross = txn_count * per_txn
+        return per_txn, gross
+
+    def finish(per_txn, gross):
+        # 退款：按被退交易对应 interchange 冲回（笔数占比 × 每笔 interchange）
         refund = gross * refund_rate
-        chargeback = gross * chargeback_rate
+        # 拒付：按每笔固定费用（网络结算口径），非按总收入比例
+        cb_cases = txn_count * chargeback_rate
+        chargeback = cb_cases * cb_fee
         after_loss = gross - refund - chargeback
         share = after_loss * partner_share
         net = after_loss - share
         return {
-            "rate": rate,
-            "gross_pct": gross_pct,
-            "gross_fixed": gross_fixed,
+            "per_txn": per_txn,
             "gross": gross,
             "refund": refund,
+            "chargeback_cases": cb_cases,
+            "chargeback_fee_per_case": cb_fee,
             "chargeback": chargeback,
             "after_loss": after_loss,
+            "partner_share_rate": partner_share,
             "partner_share_amount": share,
             "net": net,
         }
 
-    used = calc(rate_used)
-    other = calc(rate_other)
+    reg_per_txn, reg_gross = calc_regulated()
+    ex_per_txn, ex_gross = calc_exempt()
+    used = finish(ex_per_txn, ex_gross) if exempt else finish(reg_per_txn, reg_gross)
+    other = finish(reg_per_txn, reg_gross) if exempt else finish(ex_per_txn, ex_gross)
+
     ic_report = spend * flat["payments.interchange_rate"]
     return {
-        "durbin_exempt": exempt,
+        "regime": "exempt" if exempt else "regulated",
+        "durbin_exempt": exempt,                    # 兼容旧测试字段名
+        "covered_by_asset_size": covered_by_size,
+        "issuer_assets_billion_usd": assets,
+        "exemption_threshold_billion_usd": threshold,
+        "regime_basis": "issuer_asset_size+regime_override",
         "txn_count": txn_count,
-        "fixed_fee_per_txn": fixed_fee,
+        "avg_ticket": avg_ticket,
+        "regulated_per_txn": reg_per_txn,
+        "exempt_per_txn": ex_per_txn,
         "refund_rate": refund_rate,
         "chargeback_rate": chargeback_rate,
         "partner_share": partner_share,
         "used": used,
         "other_regime": other,
+        "regulated_regime": finish(reg_per_txn, reg_gross),
+        "exempt_regime": finish(ex_per_txn, ex_gross),
         "ic_strict": used["net"],
         "ic_report": ic_report,
         "delta": used["net"] - ic_report,
@@ -299,13 +353,41 @@ def dual_view(flat: dict, strict: dict) -> dict:
     """双轨对照：同一组 report 参数，分别给出 report / strict 结果。"""
     report = E.compute_point(flat)
     strict_r = compute_strict(flat, strict)
+
+    # v1.2.1 标准化三口径对照：解决 headline.delta 混合口径的不可比问题。
+    # report 净贡献含全量 eco 与全量订阅；headline.delta(strict现金−report综合)
+    # 同时混入「商业归因修正」与「现金/非现金口径变化」，不是同口径误差。
+    report_eco = flat["value.eco_value_annual"]                     # 100（report 全额计入现金）
+    report_cash = report["net_contribution"] - report_eco           # -190：report 剔除 eco 后的现金口径
+    strict_cash = strict_r["net_contribution_strict"]               # -661.23：strict 直接现金口径
+    report_eco_attributed = report_eco                              # report 无归因比例，全额 100
+    strict_eco_attributed = strict_r["value"]["indirect_eco_value"]  # 50：strict 50% 归因
+    report_strategic = report["net_contribution"]                   # -90：report 综合（已含全量 eco）
+    strict_strategic = strict_r["value"]["strategic_value"]         # -611.23：strict 现金+可归因生态
+    standardized = {
+        "rows": [
+            {"caliber": "现金收入及成本", "report": report_cash, "strict": strict_cash,
+             "delta": strict_cash - report_cash},
+            {"caliber": "间接生态价值", "report": report_eco_attributed, "strict": strict_eco_attributed,
+             "delta": strict_eco_attributed - report_eco_attributed},
+            {"caliber": "综合价值（现金+生态）", "report": report_strategic, "strict": strict_strategic,
+             "delta": strict_strategic - report_strategic},
+        ],
+        "cash_gap": strict_cash - report_cash,                       # 现金对现金
+        "strategic_gap": strict_strategic - report_strategic,        # 综合对综合
+        "headline_delta_is_mixed": True,
+        "headline_delta_label": "strict 现金净贡献 − report 综合净贡献（混合口径，不可直接当同口径误差）",
+        "note": "现金对现金、综合对综合才是同口径可比；headline.delta 混合了口径变化与商业归因修正。",
+    }
     return {
         "report": report,
         "strict": strict_r,
+        "standardized": standardized,
         "headline": {
             "net_contribution_report": report["net_contribution"],
             "net_contribution_strict": strict_r["net_contribution_strict"],
             "delta": strict_r["gap_total"],
+            "delta_label": standardized["headline_delta_label"],
             "osb_report": report["optimal_subsidized_balance"],
             "osb_strict": strict_r["optimal_subsidized_balance_strict"],
         },

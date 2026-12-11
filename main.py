@@ -40,6 +40,8 @@ def main() -> int:
     ap.add_argument("--baseline", default="config/baseline_params.json")
     ap.add_argument("--csv", default=None, help="观测数据 CSV（相对项目根）")
     ap.add_argument("--no-assert", action="store_true")
+    ap.add_argument("--force-observations", action="store_true",
+                    help="v1.2.1：强制接入未通过校验的观测数据（默认阻断；仅在确认数据异常仍要喂入时使用）")
     args = ap.parse_args()
 
     cfg = json.loads((ROOT / args.baseline).read_text(encoding="utf-8"))
@@ -58,19 +60,23 @@ def main() -> int:
         csv_path = (ROOT / args.csv) if not Path(args.csv).is_absolute() else Path(args.csv)
         rows = I.read_observations(str(csv_path))
         if rows:
-            val_issues = I.validate_observations(rows)
-            if val_issues:
-                print("\n[CSV WARN]")
-                for i in val_issues:
-                    print("  -", i)
-            # v1.2.0 代码问题3：取值域 / 布尔 / 消费-笔数一致性校验
-            range_issues = I.validate_values(rows)
-            if range_issues:
-                print("\n[CSV VALUE WARN] 取值域校验未通过，脏数据可能已进入计算：")
-                for i in range_issues:
-                    print("  -", i)
+            # v1.2.1：校验从「警告」升级为「阻断」——脏数据默认不得进入计算
+            val_issues = I.validate_observations(rows)   # 结构：日期(真日历)/必需列/重复
+            range_issues = I.validate_values(rows)      # 取值域/非法布尔/消费-笔数一致性
+            all_issues = ([("结构", x) for x in val_issues]
+                          + [("取值", x) for x in range_issues])
+            if all_issues:
+                print(f"\n[CSV BLOCK] 观测数据校验未通过（{len(all_issues)} 项）：")
+                for kind, msg in all_issues:
+                    print(f"  - [{kind}] {msg}")
+                if not args.force_observations:
+                    print("\n  已阻断数据接入（默认）。修正 CSV 后重试；")
+                    print("  若确认仍要喂入该异常数据，请显式加 --force-observations。")
+                    print("  注意：force 模式仍会用严格转换，非法布尔/非数值将直接抛错。")
+                    return 2
+                print("\n  [FORCE] 用户显式指定 --force-observations，继续接入（风险自负）。")
             else:
-                print("\n[CSV VALUE OK] 取值域 / 布尔 / 消费-笔数一致性校验通过")
+                print("\n[CSV OK] 结构 + 取值域 / 布尔 / 消费-笔数一致性校验全部通过")
             base_flat = dict(flat)          # 未覆盖基线：时间序列的起点
             latest = I.latest(rows)
             # 应用 override：跳过元字段（含 v1.2.0 新增的 provenance）
@@ -81,7 +87,13 @@ def main() -> int:
             if unknown_cols:
                 print(f"\n[WARN] {len(unknown_cols)} 个 CSV 列无参数映射，将被忽略: "
                       f"{', '.join(unknown_cols)}")
-            updated, log = P.apply_overrides(cfg, overrides)
+            try:
+                # v1.2.1：数据接入主流程统一使用严格转换，非法值抛异常而非静默降级
+                updated, log = P.apply_overrides(cfg, overrides, strict=True)
+            except ValueError as exc:
+                print(f"\n[CSV BLOCK] 参数转换失败（严格模式）：{exc}")
+                print("  该值无法通过严格校验，已拒绝接入。修正后重试。")
+                return 2
             flat = P.flatten(updated)
             print(f"\n[OBS] 已应用 {latest.get('as_of')} 观测 (source={latest.get('source')}, "
                   f"provenance={latest.get('provenance', 'unspecified')})")
@@ -98,7 +110,12 @@ def main() -> int:
                 for k, v in last["changed"].items():
                     print(f"        · {k}: {v['from']} → {v['to']}")
             # 时间序列：每个观测点基于基线独立覆盖，展示关键指标演化
-            ts = S.time_series(base_flat, rows)
+            # v1.2.1：strict=True，时间序列同样拒绝静默吞掉脏数据
+            try:
+                ts = S.time_series(base_flat, rows, strict=True)
+            except ValueError as exc:
+                print(f"\n[CSV BLOCK] 时间序列参数转换失败（严格模式）：{exc}")
+                return 2
             if ts:
                 print("\n[TS] 观测时间序列（关键指标演化，各点独立覆盖基线）:")
                 print(f"  {'as_of':<12}{'净贡献':>10}{'NFC':>10}{'覆盖点':>10}{'公司级BE':>12}")
@@ -109,9 +126,9 @@ def main() -> int:
                           f"{tr['net_financial_cost']:>+10,.0f}"
                           f"{tr['premium_coverage_point']:>10,.0f}{fmt_m(be):>12}")
 
-    # ---------- 1. 默认情景基线（v1.1.3 校准假设）----------
+    # ---------- 1. 默认情景基线（v1.2.0 校准假设（report 冻结基线））----------
     r = E.compute_point(flat)
-    hr("1. 单用户年度经济模型（基准情景 · v1.1.3）")
+    hr("1. 单用户年度经济模型（基准情景 · v1.2.0 report 口径）")
     print(f"  用户 APY (有效) : {E.fmt_pct(r['user_apy'])}")
     print(f"  Funding Yield   : {E.fmt_pct(flat['funding.funding_yield'])}")
     print(f"  净息差          : {E.fmt_pct(r['net_spread'])}")
@@ -248,13 +265,21 @@ def main() -> int:
     dv = SE.dual_view(flat, strict_flat)
     sr = dv["strict"]
     print("  说明：strict 参数均为 assumed 示意值，仅作结构化保守建模对照，非实际经营数据")
-    print(f"  {'指标':<26}{'report':>14}{'strict':>14}{'差额':>14}")
-    print(f"  {'净贡献(现金口径)':<26}{fmt_m(dv['headline']['net_contribution_report']):>14}"
-          f"{fmt_m(dv['headline']['net_contribution_strict']):>14}"
-          f"{fmt_m(dv['headline']['delta']):>14}")
+    # v1.2.1：标准化三口径对照——先给可比数字，再给混合口径 headline
+    st = dv["standardized"]
+    print("  ── 标准化三口径对照（同口径可比，v1.2.1）──")
+    print(f"  {'对比口径':<26}{'report':>14}{'strict':>14}{'差额':>14}")
+    for row in st["rows"]:
+        print(f"  {row['caliber']:<26}{fmt_m(row['report']):>14}"
+              f"{fmt_m(row['strict']):>14}{fmt_m(row['delta']):>14}")
+    print(f"    现金对现金: strict 低 {fmt_m(st['cash_gap'])}；"
+          f"综合对综合: strict 低 {fmt_m(st['strategic_gap'])}")
+    print("  ── headline 差额（混合口径，不可当同口径误差）──")
+    print(f"    净贡献差额 {fmt_m(dv['headline']['delta'])} = "
+          f"{dv['headline']['delta_label']}")
     print(f"  {'Optimal Subsidized Bal':<26}{fmt_m(dv['headline']['osb_report']):>14}"
           f"{fmt_m(dv['headline']['osb_strict']):>14}{'期间对齐':>14}")
-    print("  ── strict 净贡献 vs report 的差额归因（合计须等于总差额）──")
+    print("  ── strict 净贡献 vs report 的差额归因（合计须等于 headline 差额）──")
     for k, v in sr["gap_items"].items():
         print(f"    {k:<32}{fmt_m(v):>12}")
     print(f"    {'合计':<32}{fmt_m(sr['gap_total']):>12}")
@@ -270,9 +295,21 @@ def main() -> int:
           f"错配 {fmt_m(nf['maturity_mismatch_cost']):>8}  保险 {fmt_m(nf['deposit_insurance_cost']):>8}")
     print(f"    → strict NFC {fmt_m(nf['nfc_strict']):>10} vs report {fmt_m(nf['nfc_report']):>10} "
           f"(低估 {fmt_m(nf['delta']):>10})")
+    ic = sr["ic"]
+    print("  ── Interchange 交易驱动模型（Regulation II，v1.2.1）──")
+    print(f"    Durbin 判定 {ic['regime']}  依据: 发行机构资产 ${ic['issuer_assets_billion_usd']:,.0f}B "
+          f"vs 门槛 ${ic['exemption_threshold_billion_usd']:,.0f}B（非合作银行名）")
+    print(f"    受限档每笔上限 ${ic['regulated_per_txn']:.3f} (=0.21+0.0005×${ic['avg_ticket']:.0f}"
+          f"+${strict_flat['interchange.regulated_fraud_adjustment']:.2f} 反欺诈)  "
+          f"笔数 {ic['txn_count']:,.0f} → gross {fmt_m(ic['used']['gross'])}")
+    print(f"    退款 {fmt_m(ic['used']['refund'])}（按被退交易冲回）  拒付 {fmt_m(ic['used']['chargeback'])}"
+          f"（{ic['used']['chargeback_cases']:.0f}笔×${strict_flat['interchange.chargeback_fee_per_case']:.0f}）"
+          f"  分成后置 {fmt_m(ic['used']['partner_share_amount'])}")
+    print(f"    → strict IC {fmt_m(ic['ic_strict'])} vs report {fmt_m(ic['ic_report'])} "
+          f"(report 高估 {fmt_m(ic['delta'])})")
 
     # ---------- 9. 回归断言 ----------
-    hr("9. 回归校验 (与 v1.1.3 基线期望值对比)")
+    hr("9. 回归校验 (与 v1.2.0 report 基线期望值对比)")
     if args.no_assert:
         print("  [SKIP] --no-assert")
         return 0

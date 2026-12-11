@@ -24,7 +24,7 @@ jobs:
       - name: Ingest layer tests
         run: python tests/test_ingest.py
 
-      - name: Strict caliber tests (9 audit fixes)
+      - name: Strict caliber tests (IC/Durbin, 3-caliber, blocking validation)
         run: python tests/test_strict.py
 
       - name: Run model with assertions
@@ -32,6 +32,12 @@ jobs:
 
       - name: Smoke test CSV ingest path
         run: python main.py --csv data/observations_template.csv --no-assert
+
+      - name: Verify bad CSV is blocked (exit 2)
+        run: |
+          printf 'as_of,source,confidence,is_qualified\n2026-99-99,test,high,maybe\n' > /tmp/bad.csv
+          python main.py --csv /tmp/bad.csv > /tmp/bad.log 2>&1 && exit 1 || test $? -eq 2
+          grep -q "CSV BLOCK" /tmp/bad.log
 
       - name: Verify HTML export
         run: |
