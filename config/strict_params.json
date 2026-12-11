@@ -1,9 +1,10 @@
 {
   "meta": {
     "model_name": "X Money Strict Caliber Parameters",
-    "version": "1.1.0",
-    "purpose": "严格口径参数集：承载 2026-12-11 审查提出的 9 项修正及 v1.2.1 深化。与 baseline_params.json（report 口径）完全隔离，互不覆盖。",
+    "version": "1.2.0",
+    "purpose": "严格口径参数集：承载 2026-12-11 审查提出的 9 项修正、v1.2.1 深化及 v1.2.3 的 IC 上限治理/Cashback 五段式。与 baseline_params.json（report 口径）完全隔离，互不覆盖。",
     "changelog": [
+      "1.2.0 (2026-12-11): v1.2.3 P1 模型准确性——① Interchange 新增 network_interchange_per_txn，实际受限档收入=min(网络费率,Reg II监管上限)，区分『监管允许上限』与『实际可得收入』；新增 statutory_exemption/txn_category 参数，政府项目卡/预付礼卡/小发行机构法定豁免独立于资产规模判定；② Cashback 拆五段式，新增 earned_ratio/redemption_ratio/expired_ratio/reversal_ratio，区分权益负债(Earned)与现金成本(Redeemed−Reversed+Capped)。默认参数使 v1.2.1 数值零回归。",
       "1.1.0 (2026-12-11): Durbin IC 重构为交易驱动模型——受限档按 Reg II 每笔上限 0.21+0.0005×金额+0.01 反欺诈（public 监管公式），豁免档标注为示意发行行费率表（非通用规则）；新增 regime/issuer_assets/exemption_threshold/fraud_eligible/chargeback_fee_per_case 参数；受限/豁免由资产规模判定；退款按笔冲回、拒付按笔固定费、分成后置。",
       "1.0.0 (2026-12-11): 初版，承载 9 项审查修正的 strict 口径参数。"
     ],
@@ -78,6 +79,21 @@
       "source": "示意：假设发行机构满足反欺诈调整条件",
       "note": "不满足时置 false，受限档每笔上限降为 $0.235。"
     },
+    "network_interchange_per_txn": {
+      "value": 0.245, "unit": "usd_per_txn", "status": "assumed", "confidence": "none",
+      "source": "示意：Visa/MC 网络对该 MCC/交易类型实际适用的发行行交换费（每笔）",
+      "note": "v1.2.3（P1-1）：监管上限 ≠ 实际可得收入。受限档实际收入 = min(网络费率, 监管上限)。默认贴监管上限 0.245（$50 交易）以保持 v1.2.1 数值；填真实网络费率后自动取较小者。豁免档不受上限约束，直接用网络费率。"
+    },
+    "txn_category": {
+      "value": "debit_general", "unit": "enum", "status": "assumed", "confidence": "none",
+      "source": "示意：交易类别（debit_general / credit / prepaid / government）",
+      "note": "v1.2.3（P1-2）：不同类别适用不同 Reg II 规则；government/prepaid 等可触发法定豁免，独立于资产规模判定。"
+    },
+    "statutory_exemption": {
+      "value": "none", "unit": "enum", "status": "assumed", "confidence": "none",
+      "source": "示意：法定豁免情形（none / government_program / prepaid_gift_card / small_issuer）",
+      "note": "v1.2.3（P1-2）：12 CFR 235.3(b) 另有政府项目卡、特定预付礼卡等法定豁免，不由资产规模决定。设置非 none 值时强制受限档豁免，独立于 regime/资产判定。"
+    },
     "exempt_rate": {
       "value": 0.008, "unit": "rate", "status": "assumed", "confidence": "none",
       "source": "示意：豁免档发行行费率表中的比例部分（如 Visa 某档 0.80%）",
@@ -117,8 +133,28 @@
     },
     "claim_rate": {
       "value": 0.95, "unit": "rate", "status": "assumed", "confidence": "none",
-      "source": "示意：实际领取返现的比例",
-      "note": "修正问题3：未领取的返现不构成成本。"
+      "source": "示意：实际领取返现的比例（兼容 v1.2.1；v1.2.3 起作为 earned→redeemed 综合系数）",
+      "note": "修正问题3：未领取的返现不构成成本。v1.2.3 保留该字段兼容旧测试，五段式未显式配置时用它折算。"
+    },
+    "earned_ratio": {
+      "value": 1.0, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：合格消费中真正产生返现权益的比例（权益负债形成）",
+      "note": "v1.2.3（P1-3）：Earned = 合格消费×名义×类别×earned_ratio。平台在权益发放时即可能形成负债，不必等到兑换。"
+    },
+    "redemption_ratio": {
+      "value": 0.95, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：已产生权益中实际被兑换的比例",
+      "note": "v1.2.3（P1-3）：Redeemed = Earned×redemption_ratio。默认 0.95 与旧 claim_rate 一致，保证 v1.2.1 数值不变。"
+    },
+    "expired_ratio": {
+      "value": 0.05, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：已产生权益中过期失效的比例（1 − redemption_ratio 的显式化）",
+      "note": "v1.2.3（P1-3）：Expired = Earned×expired_ratio。失效权益不形成现金成本；默认 5% 与 redemption 95% 互补。"
+    },
+    "reversal_ratio": {
+      "value": 0.0, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：已兑换返现中因退款/拒付被冲回的比例",
+      "note": "v1.2.3（P1-3）：Reversed = Redeemed×reversal_ratio。默认 0 保持 v1.2.1 数值；填真实冲回率后从成本中扣减。"
     },
     "category_multiplier": {
       "value": 1.0, "unit": "ratio", "status": "assumed", "confidence": "none",

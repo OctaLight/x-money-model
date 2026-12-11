@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 
 SECTIONS = (
@@ -207,6 +208,9 @@ def _coerce_strict(raw, current):
             num = float(str(raw).replace("%", "").replace("$", "").replace(",", "").strip())
         except (ValueError, TypeError):
             raise ValueError("无法解析的数值 %r" % raw)
+        # P0-3：NaN/Infinity 能过 float()，但会污染后续所有比较与计算，必须拒绝。
+        if not math.isfinite(num):
+            raise ValueError("非有限数值 %r（NaN/Infinity 禁止）" % raw)
         if "%" in str(raw):
             num = num / 100.0
         return int(num) if isinstance(current, int) else num

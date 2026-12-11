@@ -1,7 +1,10 @@
 # X Money 数据分析模型
 
 > 基于《X Money 战略与商业模式分析 v1.2》构建的**可复算、可持续喂数**的四层模型。  
-> **当前版本 1.2.1**（2026-12-11）：在双轨口径基础上深化 strict 口径（report 数值仍完全冻结）：① Interchange 重构为 **Regulation II 交易驱动模型**（受限档按每笔上限 `0.21 + 0.0005×金额 + 0.01` 反欺诈计算，受限/豁免由发行机构资产规模判定，非合作银行名）；② 新增**标准化三口径对照表**（现金对现金 / 间接生态 / 综合价值），解决 headline 差额混合口径不可比问题；③ CSV 校验从警告升级为**真正阻断**（严格转换 + 真日期校验 + `--force-observations` 人工确认开关）。
+> **当前版本 1.2.3**（2026-12-11）：report 口径数值仍完全冻结。第四轮审查后三条主线全面落地——
+> **P0 数据安全闭环**：`main.py` / `export_html.py` 统一走 `ingest.load_and_validate_observations()`，缺日期行不再静默丢弃，NaN/Infinity 明确拒绝，消费-笔数-客单价严格一致性校验；
+> **P1 模型准确性**：Interchange 区分「监管上限」与「实际网络费率」（实际收入 = `min(网络费率, Reg II 上限)`）+ 法定豁免情形（政府卡/预付卡/小发行机构），Cashback 拆五段式（Earned/Redeemed/Expired/Reversed/Capped）；
+> **P2 商业模型闭环**：新增**订阅权益经济**（用户侧 Benefit/NetBenefit + 平台侧 IncrementalValue 六项分解）与**五类用户(A-E)群体加权模型**（资金池/支付额/平台整体净贡献）。默认参数保证 v1.2.1 数值零回归。
 
 ---
 
@@ -21,30 +24,32 @@
 ```
 x-money-model/
 ├── README.md                          # 本文档
-├── main.py                            # 运行入口 + 回归校验
-├── export_html.py                     # 模型输出 → 自包含 HTML 报告
+├── main.py                            # 运行入口 + 回归校验（含 8b 双轨 / 8c 群体经济）
+├── export_html.py                     # 模型输出 → 自包含 HTML 报告（含 7b / 7c 节）
 ├── requirements.txt                   # 依赖声明（纯标准库，无第三方运行时依赖）
-├── .github/
-│   └── workflows/ci.yml               # CI：回归测试 + 喂数冒烟 + HTML 导出校验
+├── .github/workflows/ci.yml           # CI：5 组测试 + 坏 CSV 阻断冒烟 + HTML 导出
 ├── config/
 │   ├── baseline_params.json           # report 口径参数（冻结，SoT）
-│   └── strict_params.json             # strict 口径参数（9 项修正，均为 assumed 示意值）
+│   ├── strict_params.json             # strict 口径参数（IC 上限治理 / Cashback 五段式）
+│   └── cohort_params.json             # v1.2.3：订阅权益 + 五类用户群体参数（assumed）
 ├── data/
 │   ├── observations_template.csv      # 观测数据模板（含 provenance 来源标注列）
 │   └── PROVENANCE.md                  # 逐字段来源边界：公开披露 / 公开推导 / 示意假设
 ├── src/
 │   ├── __init__.py
-│   ├── params.py                      # 参数层：定义、校验（含取值域）、覆盖、_coerce_strict
+│   ├── params.py                      # 参数层：取值域/有限数校验、严格覆盖 _coerce_strict
 │   ├── engine.py                      # report 口径计算层（冻结）
-│   ├── strict_engine.py               # strict 口径计算层：9 项修正 + 双轨对照
+│   ├── strict_engine.py               # strict 分项：NFC/IC 上限治理/Cashback 五段式/价值/双轨
 │   ├── scenarios.py                   # 情景层：四情景 + 资格四象限 + 敏感性 + 时间序列
-│   └── ingest.py                      # 数据接入：CSV 读取、结构校验、取值域校验、diff
+│   ├── ingest.py                      # 统一数据出口 load_and_validate_observations()
+│   └── cohort_engine.py               # v1.2.3：订阅权益经济 + 用户群体加权模型
 ├── output/
-│   └── model_report.html              # export_html.py 的输出（含第 7b 节双轨对照）
+│   └── model_report.html              # export_html.py 输出（含 7b 双轨 / 7c 群体经济）
 └── tests/
     ├── test_reproduce.py              # 33 项 report 口径回归断言
-    ├── test_ingest.py                 # 36 项观测层测试
-    └── test_strict.py                 # 93 项 strict 口径测试（IC/Durbin + 三口径 + 阻断 + 恒等式）
+    ├── test_ingest.py                 # 67 项观测层（统一入口/缺日期/NaN/一致性）
+    ├── test_strict.py                 # 116 项 strict（IC 上限/法定豁免/五段式/三口径）
+    └── test_cohort.py                 # v1.2.3：30 项订阅权益 + 群体经济
 ```
 
 ---
@@ -52,14 +57,17 @@ x-money-model/
 ## 快速开始
 
 ```bash
-# 复现 report 口径基线数字 + 回归校验（12 项主程序断言 + 第 8b 节双轨对照）
+# 复现 report 口径基线 + 回归校验（12 项断言 + 8b 双轨 + 8c 群体经济）
 python main.py
 
 # 用观测数据覆盖示意值 + 输出时间序列
-# v1.2.1：校验失败会阻断接入（exit=2）；非法布尔/越界值/无效日期将被拒绝
+# v1.2.3：main.py 与 export_html.py 走同一套校验；失败阻断（exit=2）；NaN/Inf/非法布尔/无效日期均拒绝
 python main.py --csv data/your_quarterly_data.csv
 
-# 确认数据异常仍要强制喂入（人工确认，风险自负；非法布尔/非数值仍会被严格转换拦截）
+# HTML 导出入口同样严格校验（v1.2.3 修复的漏洞）
+python export_html.py --csv data/your_quarterly_data.csv
+
+# 确认数据异常仍要强制喂入（仅放行结构/取值告警；非法布尔/NaN 仍会被严格转换拦截）
 python main.py --csv data/your_quarterly_data.csv --force-observations
 
 # 跳过回归断言（只想看数字）
@@ -67,8 +75,9 @@ python main.py --no-assert
 
 # 单独跑测试
 python tests/test_reproduce.py   # 33 项 report 口径回归
-python tests/test_ingest.py      # 36 项观测层
-python tests/test_strict.py      # 93 项 strict 口径（IC/Durbin + 三口径 + 阻断 + 恒等式）
+python tests/test_ingest.py      # 67 项观测层（统一入口/缺日期/NaN/一致性）
+python tests/test_strict.py      # 116 项 strict（IC 上限/法定豁免/五段式/三口径/阻断）
+python tests/test_cohort.py      # 30 项订阅权益 + 群体经济
 ```
 
 CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部测试与喂数冒烟。
@@ -77,14 +86,17 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 
 ## 模型架构
 
-### 四层分工
+### 五层分工
 
 | 层 | 职责 | 关键文件 |
 |---|---|---|
 | **参数层** | 定义所有参数，含默认值、合法范围、单位、来源标注 | `src/params.py`, `config/baseline_params.json` |
-| **观测层** | 把 X 披露的真实数据转成结构化时间序列 | `src/ingest.py`, `data/*.csv` |
-| **计算层** | 5.2/5.3/5.7/8.4/8.5 所有公式，纯函数无副作用 | `src/engine.py` |
-| **情景层** | 横向切换参数做对比，输出 4 情景矩阵 | `src/scenarios.py` |
+| **观测层** | 统一数据出口：读取 → 结构/取值校验 → 严格转换 → 来源标注 | `src/ingest.py`, `data/*.csv` |
+| **计算层** | 5.2/5.3/5.7/8.4/8.5 所有公式，纯函数无副作用（report 冻结） | `src/engine.py` |
+| **情景层** | 横向切换参数做对比，输出 4 情景矩阵 + 时间序列 | `src/scenarios.py` |
+| **群体层**（v1.2.3） | 订阅权益经济 + 五类用户加权 + 资金池与整体盈亏 | `src/cohort_engine.py`, `config/cohort_params.json` |
+
+strict 口径分项（`src/strict_engine.py`）横跨计算层与群体层，为二者提供保守的分项基线。
 
 ### 公式索引
 
@@ -153,6 +165,7 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 
 | Tag | 日期 | 要点 |
 |---|---|---|
+| `v1.2.3` | 2026-12-11 | 第四轮审查（report 仍冻结）：P0 统一 CSV 数据出口（两入口同一规则）/缺日期不丢弃/NaN-Inf 拒绝/一致性强校验；P1 IC 区分监管上限与实际网络费率 `min(网络,上限)` + 法定豁免 + Cashback 五段式；P2 订阅权益经济（Benefit/NetBenefit、IncrementalValue 六项）+ 五类用户(A-E)群体加权与资金池分析。默认数值零回归；test 67/116/30 |
 | `v1.2.1` | 2026-12-11 | strict 深化（report 仍冻结）：Durbin IC 重构为 Reg II 交易驱动模型（受限档 $50 交易 $0.40→$0.245）、标准化三口径对照表、CSV 校验阻断机制；strict 现金 −$661.23，headline 差额 −$571.23（标注为混合口径） |
 | `v1.2.0` | 2026-12-11 | 双轨口径：report 冻结 + strict 承载 9 项审查修正；净贡献现金口径 −$606.25（report −$90），差额 −$516.25 归因闭合；strict OSB $8,500→$2,833 |
 | `v1.1.3` | 2026-12-11 | 新增 DD 免订阅最伤路径专项情景与差额归因（−$90 → −$450，缺口 = 少收的 $360 订阅费） |
@@ -196,9 +209,46 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 
 现金对现金 strict 低 $471.23、综合对综合低 $521.23，才是同口径可比结论。headline 的 `strict − report = −$571.23` 必须标注为 **「strict 现金净贡献 − report 综合净贡献」**（混合口径，同时混入商业归因修正与现金/非现金口径变化），**不可直接当同口径模型误差**。归因闭合：NFC 低估 −$75.75、IC 高估 −$76.98、返现低估 −$84.50、订阅非增量 −$234、eco 剔出 −$100，合计 −$571.23。CLI 第 8b 节 / HTML 第 7b 节展示。
 
+### v1.2.3 新增：P0 数据安全闭环
+- **统一数据出口**：`main.py` 与 `export_html.py` 都调用 `ingest.load_and_validate_observations()`，读 CSV → 结构校验 → 取值校验 → 严格转换 → 来源标注一次完成，杜绝两套规则分叉（修复 v1.2.1 中 HTML 入口仍是宽松转换的漏洞）。
+- **缺日期不再静默丢弃**：`read_observations()` 保留所有行，由校验层统一拦截（空日期 / 字段缺失 / 格式错 / 重复 / 单行异常均被阻断）。
+- **NaN / Infinity 明确拒绝**：`float('nan')` 会绕过范围比较，现用 `math.isfinite()` 在 `_to_float` / `validate_values` / `_coerce_strict` 三处拦截。
+- **消费-笔数-客单价一致性**：零消费必须对应零笔数；显式 0 笔但有消费、有笔数但零客单价、三者偏差 >20% 均被拦截；strict 不默认生成一笔交易。
+- 校验失败默认 `exit=2` 阻断；`--force-observations` 仅放行结构/取值告警，非法值仍在严格转换阶段被拒。
+
+### v1.2.3 新增：P1 模型准确性
+- **Interchange 上限治理**：监管允许的上限 ≠ 实际可得收入。受限档每笔实际收入 = `min(network_interchange_per_txn, 0.21+0.0005×金额+0.01)`。默认网络费率贴上限，v1.2.1 数值零回归；填入更低网络费率后自动取较小者。`reg_cap_binding` 标记约束来源。
+- **法定豁免独立判定**：除资产规模外，新增 `statutory_exemption`（政府项目卡 / 预付礼卡 / 小发行机构）与 `txn_category`，法定豁免优先于 `regime` 情景开关与资产判定（12 CFR 235.3(b)）。
+- **Cashback 五段式**：`Earned`（权益形成，可能已是负债）→ `Redeemed`（现金成本）→ `Expired`（失效）→ `Reversed`（退款/拒付冲回）→ `Capped`（预算封顶）。默认 `earned_ratio=1 / redemption=0.95 / reversal=0` 使结果与 v1.2.1 一致；`claim_rate` 保留为兼容字段。恒等式 Earned = Redeemed + Expired。
+
+### v1.2.3 新增：P2 订阅权益经济 + 用户群体模型
+回答审查的核心商业问题：**平台用 6% APY + Cashback 买来存款与消费，靠订阅 + Interchange 回本，能否整体盈利？**
+
+**用户侧**（`cohort_engine.user_benefit_economics`）：
+- `Benefit = ΔInterest + ΔCashback`，其中 Δ利息 = 余额 ×(有效 APY − 市场利率)，Δ返现 = 消费 ×(生效返现 − 市场返现)
+- `NetBenefit = Benefit − 订阅费`；`worth_subscribing = NetBenefit > 0`
+
+**平台侧**（`platform_incremental_value`，六项分解）：
+- `IncrementalValue = 增量订阅 + 增量资金收益 + 增量IC − 增量利息 − 增量返现 − 增量运营成本`
+- 增量 = 权益激励带来的行为变化：余额/消费按 uplift 反推 baseline，取差额
+
+**群体侧**（`run_cohorts`）：`TotalValue = Σ users_i × contribution_i`，并列给出平台整体全量净贡献、权益激励增量总价值、用户侧净实惠合计，以及资金池总额 / 支付总额 / 户均余额。
+
+五类用户（`config/cohort_params.json`，人数/余额/消费/uplift 均为示意）：
+
+| 类型 | 余额 | 消费 | 订阅 | 角色 |
+|---|---|---|---|---|
+| A | 高 | 低 | 付费 | 被 6% 吸引沉淀大额余额 |
+| B | 高 | 高 | 付费 | 理想用户，订阅+IC 双贡献 |
+| C | 低 | 高 | 付费 | IC 主导，补贴成本小 |
+| D | 高 | 低 | DD 免订阅 | **最伤路径**：白拿 6%，用户净惠最高 |
+| E | 低 | 低 | 免费 | 长尾低成本，贡献近中性 |
+
+CLI 第 8c 节 / HTML 第 7c 节展示。示意参数下整体为亏损、用户侧净惠为正——即用户拿到实惠但平台补贴未回本，D 类被放大。
+
 ### 当前版本局限
-- strict 口径参数均为示意值，填入真实经营数据前只能作敏感性对照
-- 单用户模型，未建模用户分层（cashback 重度套利 vs. 普通用户混合）
+- strict 与群体模型参数均为示意值，填入真实经营数据前只能作敏感性对照
+- 五类用户的人数/余额/消费/uplift 为单一示意值，未做分布建模
 - 订阅收入使用单一基准值，未完整区分 Premium / Super / Ultra 多档
 - 地理差异仅标记 NY 零利率，未完整建模各州边际成本差异
 - 时间维度以年度为口径；`--csv` 输出各观测点的时间序列（CLI 文本形态，趋势图待下版）
@@ -213,24 +263,18 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 
 ### 口径说明（避免误用）
 - **funding_yield / asset_yield / NFC 三者不可互换**：`funding_yield` 是资金收益基准 / 机会成本锚点（report 口径用于息差与 OSB）；`asset_yield` 是 strict 口径资产负债表上的**实际资产端收益率**；`NFC` 是资产负债表实际净资金成本（利息支出 − 净资产收益 + 附属成本）。strict 的 NFC 不再直接用 `funding_yield`，该参数仅保留给 OSB 利差计算。
-- **claim_rate 的含义**：当前 strict 把 `claim_rate=0.95` 直接作为返现成本折减系数（视为「最终形成成本的比例」）。但它可能是领取率、兑换率或负债形成率——若权益已发放只是未领取，可能已形成平台负债，不能简单视为零成本。后续应拆成「权益产生比例 / 实际领取率 / 过期失效率 / 退款冲回比例 / 预算封顶」五段。
+- **claim_rate 与五段式**：`claim_rate` 保留为兼容字段；v1.2.3 已拆成五段（`earned_ratio` 权益产生 / `redemption_ratio` 实际兑换 / `expired_ratio` 过期失效 / `reversal_ratio` 退款冲回 / `annual_cap` 预算封顶）。Earned 是潜在的权益负债，Redeemed−Reversed 才是现金成本；默认参数使新链路等于旧 `claim_rate` 折算值。
 - **订阅 35% 增量归因是示意假设**：`incremental_subscription_ratio=0.35` 需通过用户行为数据、转化实验、订阅前后对照验证；应区分「原本就订阅 / 因 X Money 订阅 / 因 X Money 升级档位 / 只用不订阅」四类用户。
 - **strict 参数均为 assumed**：公式更细 ≠ 数据更准。填入真实经营数据前，strict 输出只能作敏感性对照，不可作为结论引用。
 
-### 用户群体模型路线图（后续重点）
-当前为单用户模型，下一阶段应转为群体加权模型，而非继续增加单个情景。建议至少分五类并按人数/余额/交易/资格/返现行为加权：
-
-| 用户类型 | 余额 | 消费 | 订阅 |
-|---|---|---|---|
-| A | 高 | 低 | 订阅 |
-| B | 高 | 高 | 订阅 |
-| C | 低 | 高 | 订阅 |
-| D | 高 | 低 | 免订阅、工资直存 |
-| E | 低 | 低 | 免订阅 |
+### 已完成的演进路径
+v1.2.3 已完成「单用户 → 用户群体」的升级：从 `User Economics → Net Contribution` 扩展为
+`Subscription Incentives → User Behavior → Deposit Pool → Payment Volume → Financial Revenue → Cohort Profitability`。
+以上五类用户加权、返现五段式均已落地（见本节 P1/P2 说明）。
 
 ### 推荐下个版本加入
-1. **用户群体加权模型** — 按上表五类用户加权，回答 X Money 整体（而非单用户）商业模式是否成立
-2. **返现五段式** — 权益产生 / 领取 / 失效 / 退款冲回 / 预算封顶分开建模
+1. **真实分层数据接入** — 用 X 披露的用户数 / 余额分布 / 消费结构替换 cohort_params 示意值
+2. **队列留存与 LTV 联动** — 把群体贡献与留存率、交叉销售、广告变现的增量 LTV 打通
 3. **季度滚动趋势图** — 在 HTML 报告中渲染时间序列图表（`scenarios.time_series()` 已提供）
 4. **监管路径** — EU EMI 牌照申请状态监测、MiCA 合规成本估算
 5. **竞品基准** — 自动接入 Chime / Robinhood / SoFi 公开利率表

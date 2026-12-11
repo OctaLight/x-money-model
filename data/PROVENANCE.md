@@ -59,11 +59,25 @@
 > 关键：`source` 列现在标注**该行整体的数据性质**，`provenance` 列标注**推导路径**。
 > 二者都不意味着该行所有字段都是公开数据。逐字段归属始终以第二节的 status 表为准。
 
-## 四、喂数时的边界规则
+## 四、喂数时的边界规则（v1.2.3 更新：默认阻断）
 
-1. 读取 CSV 后先跑 `ingest.validate_observations()`（结构）+ `ingest.validate_values()`（取值域），
-   任一有告警须人工确认后再采用。
-2. 覆盖参数时，`apply_overrides()` 用宽松 `_coerce` 仅为兼容；需要严格拒绝脏数据时用 `_coerce_strict`。
-3. 任何被 `overridden_from` 记录的字段，其新值来源沿用该行的 provenance——
+1. **统一出口**：`main.py` 与 `export_html.py` 都调用 `ingest.load_and_validate_observations()`，
+   一次完成 CSV 读取 → 结构校验（`validate_observations`）→ 取值域校验（`validate_values`）→
+   严格参数转换 → 来源标注。两个入口规则完全一致，不再有"HTML 出口宽松转换"的旁路。
+2. **默认阻断**：任一结构/取值告警（无效日期、缺必需列、重复日期、越界、非法布尔、
+   NaN/Infinity、消费-笔数-客单价不自洽、缺日期行）默认 `exit=2` 阻断，不再"告警后采用"。
+   `--force-observations` 仅放行结构/取值告警；非法布尔与非有限数值在严格转换阶段仍被拒绝。
+3. **严格转换为主**：主流程 `apply_overrides(strict=True)` / `time_series(strict=True)`
+   使用 `_coerce_strict`；宽松 `_coerce` 仅为兼容历史测试保留，不参与喂数主流程。
+4. 任何被 `overridden_from` 记录的字段，其新值来源沿用该行的 provenance——
    **示意值覆盖后仍是示意值**，不会因为进了 CSV 就变成观测事实。
-4. 对外引用结论时，须同时披露该结论依赖的参数中 `assumed` 类占比。
+5. 对外引用结论时，须同时披露该结论依赖的参数中 `assumed` 类占比。
+
+## 五、v1.2.3 新增数据的来源边界
+
+- `config/cohort_params.json`（五类用户人数/余额/消费/uplift、市场利率/返现对照）全部为 `assumed` 示意值，
+  **不可作为 X Money 实际用户结构或整体盈亏结论**；`src/cohort_engine.py` 的输出仅作结构性演示。
+- `config/strict_params.json` v1.2.0 新增的 `network_interchange_per_txn` / `earned_ratio` /
+  `redemption_ratio` / `expired_ratio` / `reversal_ratio` 均为 `assumed`；
+  `regulated_base_per_txn` / `regulated_proportional` 等 Reg II 字段为 `public`（12 CFR 235.9），
+  但"监管上限"与"实际网络费率"必须区分，前者不是后者。

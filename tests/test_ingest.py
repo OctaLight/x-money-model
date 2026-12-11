@@ -63,6 +63,30 @@ def test_read_observations() -> None:
     chk("文件缺失返回空", I.read_observations(os.path.join(tempfile.gettempdir(), "nope_missing.csv")), [])
 
 
+def test_missing_date_not_dropped() -> None:
+    """P0-2：缺日期行不得在读取阶段被静默丢弃，必须保留供校验拦截。"""
+    print("\n[TEST 1b] P0-2：缺失日期行不被静默丢弃")
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "obs_bad.csv")
+        with open(p, "w", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=HEADER)
+            w.writeheader()
+            w.writerow(ROW1)
+            w.writerow(dict(ROW2, as_of=""))          # 空日期
+            w.writerow(dict(ROW2, as_of="2027-01-01"))  # 另一有效行
+        rows = I.read_observations(p)
+        chk("缺日期行被保留（行数=3）", len(rows), 3)
+        issues = I.validate_observations(rows)
+        chk("缺日期触发结构告警", len(issues) >= 1, True)
+        chk("告警含 as_of 关键字", any("as_of" in m for m in issues), True)
+        chk("缺日期行被识别为无效", I.is_valid_date(""), False)
+        # 只有一行异常数据：validate 仍报错，不会"校验通过"
+        single = [dict(ROW2, as_of="")]
+        chk("单行异常也被拦截", len(I.validate_observations(single)) >= 1, True)
+        chk("字段完全缺失（无 as_of 键）被拦截",
+            len(I.validate_observations([{"source": "x", "confidence": "high"}])) >= 1, True)
+
+
 def test_validate_observations() -> None:
     print("\n[TEST 2] validate_observations：日期、必需列、重复")
     chk("合法数据无警告", I.validate_observations([dict(ROW1), dict(ROW2)]), [])
@@ -132,9 +156,80 @@ def test_template_and_time_series() -> None:
     chk("末点分层假设不改变小余额有效 APY", round(ts[-1]["result"]["user_apy"], 6), 0.06)
 
 
+def test_finite_numbers() -> None:
+    """P0-3：NaN / Infinity 必须被拒绝，正常数值通过。"""
+    print("\n[TEST 7] P0-3：有限数值校验（NaN/Infinity 拒绝）")
+    row = {"as_of": "2026-12-01", "source": "x", "confidence": "high"}
+    for token in ("nan", "NaN", "inf", "-inf", "Infinity"):
+        chk(f"{token} 被拒绝", len(I.validate_values([dict(row, funding_yield=token)])) >= 1, True)
+    chk("正常小数通过", I.validate_values([dict(row, funding_yield="0.045")]), [])
+    chk("正常百分比通过", I.validate_values([dict(row, funding_yield="4.5%")]), [])
+    # strict coerce 同步拒绝非有限数
+    cfg = json.loads((ROOT / "config/baseline_params.json").read_text(encoding="utf-8"))
+    chk("strict coerce 拒绝 NaN", _raises_ingest(lambda: P.apply_overrides(cfg, {"funding_yield": "nan"}, strict=True)), True)
+    chk("strict coerce 拒绝 inf", _raises_ingest(lambda: P.apply_overrides(cfg, {"funding_yield": "inf"}, strict=True)), True)
+
+
+def test_spend_txn_consistency() -> None:
+    """P0-4：零消费↔零笔数、有笔数必有客单价、三者恒等。"""
+    print("\n[TEST 8] P0-4：消费/笔数/客单价一致性")
+    row = {"as_of": "2026-12-01", "source": "x", "confidence": "high"}
+    chk("零消费+正笔数被拦截",
+        len(I.validate_values([dict(row, annual_spend="0", annual_txn_count="400")])) >= 1, True)
+    chk("有消费+零笔数被拦截",
+        len(I.validate_values([dict(row, annual_spend="20000", annual_txn_count="0")])) >= 1, True)
+    chk("有笔数+零客单价被拦截",
+        len(I.validate_values([dict(row, annual_txn_count="400", avg_ticket="0")])) >= 1, True)
+    chk("三者自洽通过",
+        I.validate_values([dict(row, annual_spend="20000", annual_txn_count="400", avg_ticket="50")]), [])
+    chk("三者不自洽被拦截",
+        len(I.validate_values([dict(row, annual_spend="20000", annual_txn_count="100", avg_ticket="50")])) >= 1, True)
+
+
+def test_unified_loader() -> None:
+    """P0-1：统一数据出口——两入口共用，blocked/strict 转换/来源标注一致。"""
+    print("\n[TEST 9] P0-1：load_and_validate_observations 统一接入")
+    cfg = json.loads((ROOT / "config/baseline_params.json").read_text(encoding="utf-8"))
+    # 正常模板：通过、有 flat、有时间序列、有 provenance
+    good = I.load_and_validate_observations(str(ROOT / "data/observations_template.csv"), cfg)
+    chk("模板不阻断", good["blocked"], False)
+    chk("模板 ok", good["ok"], True)
+    chk("模板返回 flat", good["flat"] is not None, True)
+    chk("模板返回时间序列", len(good["time_series"]), 3)
+    chk("模板含 provenance 标注", bool(good["provenance"]), True)
+    # 脏数据：NaN 阻断
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "nan.csv")
+        with open(p, "w", encoding="utf-8", newline="") as fh:
+            fh.write("as_of,source,confidence,funding_yield\n2026-12-01,x,high,nan\n")
+        bad = I.load_and_validate_observations(p, cfg)
+        chk("NaN 阻断", bad["blocked"], True)
+        chk("NaN 有 issues", len(bad["issues"]) >= 1, True)
+        chk("阻断时无 flat", bad["flat"], None)
+        # force 也不能绕过 NaN（严格转换阶段仍失败）
+        forced = I.load_and_validate_observations(p, cfg, force=True)
+        chk("force 仍拦截 NaN", forced["blocked"], True)
+        # 缺日期行：结构校验阻断
+        p2 = os.path.join(td, "nodate.csv")
+        with open(p2, "w", encoding="utf-8", newline="") as fh:
+            fh.write("as_of,source,confidence,funding_yield\n,x,high,0.04\n")
+        nd = I.load_and_validate_observations(p2, cfg)
+        chk("缺日期阻断", nd["blocked"], True)
+        chk("缺日期行被保留", len(nd["rows"]), 1)
+
+
+def _raises_ingest(fn) -> bool:
+    try:
+        fn()
+        return False
+    except Exception:
+        return True
+
+
 def main() -> int:
-    for t in (test_read_observations, test_validate_observations, test_diff,
-              test_apply_overrides, test_unknown_columns, test_template_and_time_series):
+    for t in (test_read_observations, test_missing_date_not_dropped, test_validate_observations,
+              test_diff, test_apply_overrides, test_unknown_columns, test_template_and_time_series,
+              test_finite_numbers, test_spend_txn_consistency, test_unified_loader):
         t()
     print()
     print("=" * 70)

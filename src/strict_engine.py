@@ -110,6 +110,11 @@ def ic_breakdown(spend: float, flat: dict, strict: dict) -> dict:
     regime = str(strict["interchange.regime"]).strip().lower()
     assets = strict["interchange.issuer_assets_billion_usd"]
     threshold = strict["interchange.durbin_exemption_threshold_billion_usd"]
+    # v1.2.3（P1-2）：法定豁免情形（政府项目卡 / 特定预付礼卡 / 小发行机构）
+    # 独立于资产规模判定——12 CFR 235.3(b) 的豁免不只取决于资产门槛。
+    statutory = str(strict.get("interchange.statutory_exemption", "none")).strip().lower()
+    statutory_exempt = statutory in ("government_program", "prepaid_gift_card", "small_issuer")
+    txn_category = str(strict.get("interchange.txn_category", "debit_general")).strip().lower()
     # Durbin 判定由发行机构合并资产规模驱动（非合作银行名称）：
     #   资产 > 门槛 → covered issuer（受限）；资产 ≤ 门槛 → 法定豁免。
     #   显式 regime=exempt/regulated 作为情景开关可覆盖资产判定。
@@ -117,11 +122,10 @@ def ic_breakdown(spend: float, flat: dict, strict: dict) -> dict:
     if regime == "exempt":
         exempt = True
     elif regime == "regulated":
-        exempt = False
-    else:
-        exempt = not covered_by_size
-    if regime == "auto":
-        exempt = not covered_by_size
+        # P1-2：显式 regulated 仍不得覆盖法定豁免（法规强制优先于情景开关）
+        exempt = statutory_exempt
+    else:  # auto
+        exempt = (not covered_by_size) or statutory_exempt
 
     # 交易笔数 / 客单价
     txn_count = flat.get("payments.annual_txn_count") or 0
@@ -143,9 +147,15 @@ def ic_breakdown(spend: float, flat: dict, strict: dict) -> dict:
         prop = strict["interchange.regulated_proportional"]
         fraud = strict["interchange.regulated_fraud_adjustment"] \
             if strict["interchange.fraud_adjustment_eligible"] else 0.0
-        per_txn = base + prop * avg_ticket + fraud
+        # 监管允许的最高交换费（上限），不是实际可得收入。
+        cap_per_txn = base + prop * avg_ticket + fraud
+        # v1.2.3（P1-1）：实际收入 = min(网络实际适用费率, 监管上限)。
+        # 默认 network_interchange_per_txn=0.245=监管上限（$50 交易），故数值不变；
+        # 填入更低的实际网络费率后自动取较小者，避免把上限当收入高估。
+        network_per_txn = strict.get("interchange.network_interchange_per_txn", cap_per_txn)
+        per_txn = min(network_per_txn, cap_per_txn)
         gross = txn_count * per_txn
-        return per_txn, gross
+        return per_txn, gross, cap_per_txn, network_per_txn
 
     def calc_exempt():
         rate = strict["interchange.exempt_rate"]
@@ -176,7 +186,7 @@ def ic_breakdown(spend: float, flat: dict, strict: dict) -> dict:
             "net": net,
         }
 
-    reg_per_txn, reg_gross = calc_regulated()
+    reg_per_txn, reg_gross, reg_cap_per_txn, reg_network_per_txn = calc_regulated()
     ex_per_txn, ex_gross = calc_exempt()
     used = finish(ex_per_txn, ex_gross) if exempt else finish(reg_per_txn, reg_gross)
     other = finish(reg_per_txn, reg_gross) if exempt else finish(ex_per_txn, ex_gross)
@@ -186,12 +196,18 @@ def ic_breakdown(spend: float, flat: dict, strict: dict) -> dict:
         "regime": "exempt" if exempt else "regulated",
         "durbin_exempt": exempt,                    # 兼容旧测试字段名
         "covered_by_asset_size": covered_by_size,
+        "statutory_exemption": statutory,
+        "statutory_exempt": statutory_exempt,
+        "txn_category": txn_category,
         "issuer_assets_billion_usd": assets,
         "exemption_threshold_billion_usd": threshold,
-        "regime_basis": "issuer_asset_size+regime_override",
+        "regime_basis": "statutory_exemption>regime_override>asset_size",
         "txn_count": txn_count,
         "avg_ticket": avg_ticket,
-        "regulated_per_txn": reg_per_txn,
+        "regulated_per_txn": reg_per_txn,           # 实际入账 = min(网络, 上限)
+        "regulated_cap_per_txn": reg_cap_per_txn,   # P1-1：监管上限
+        "regulated_network_per_txn": reg_network_per_txn,  # P1-1：网络实际费率
+        "reg_cap_binding": reg_network_per_txn > reg_cap_per_txn,  # 上限是否起作用
         "exempt_per_txn": ex_per_txn,
         "refund_rate": refund_rate,
         "chargeback_rate": chargeback_rate,
@@ -207,21 +223,37 @@ def ic_breakdown(spend: float, flat: dict, strict: dict) -> dict:
 
 
 def cb_breakdown(spend: float, flat: dict, strict: dict) -> dict:
-    """修正问题3：返现成本从黑箱 effective 率拆成可审计分项。
+    """修正问题3 + v1.2.3（P1-3）：返现成本拆成可审计的五段式。
 
     report: CB = spend × cashback_effective
-    strict: CB = min(spend × eligible × nominal × claim × category_cap, annual_cap)
+    strict 五段（区分权益负债与现金成本）：
+        Earned    = 合格消费 × 名义费率 × 类别系数 × earned_ratio   （权益形成，可能已是负债）
+        Redeemed  = Earned × redemption_ratio                     （实际兑换 → 现金成本）
+        Expired   = Earned × expired_ratio                        （过期失效，无现金成本）
+        Reversed  = Redeemed × reversal_ratio                     （退款/拒付冲回，成本扣减）
+        Capped    = min(Redeemed − Reversed, annual_cap)          （预算封顶）
+    默认 earned_ratio=1.0 / redemption=0.95 / reversal=0 使 Capped=旧 accrued=484.5，
+    保证 v1.2.1 数值零回归；填真实分段比例后即为完整的权益负债模型。
     """
     eligible = strict["cashback.eligible_ratio"]
     nominal = flat["product.cashback_nominal"]
-    claim = strict["cashback.claim_rate"]
+    claim = strict["cashback.claim_rate"]  # 兼容字段
     cat_mult = strict["cashback.category_multiplier"]
     cap = strict["cashback.annual_cap"]
+    earned_ratio = strict.get("cashback.earned_ratio", 1.0)
+    redemption = strict.get("cashback.redemption_ratio", claim)
+    expired_ratio = strict.get("cashback.expired_ratio", 1.0 - redemption)
+    reversal_ratio = strict.get("cashback.reversal_ratio", 0.0)
 
     eligible_spend = spend * eligible
     theoretical = eligible_spend * nominal * cat_mult
-    accrued = theoretical * claim
-    cb = min(accrued, cap)
+    earned = theoretical * earned_ratio
+    redeemed = earned * redemption
+    expired = earned * expired_ratio
+    reversed_amt = redeemed * reversal_ratio
+    after_reversal = redeemed - reversed_amt
+    cb = min(after_reversal, cap)
+    accrued = redeemed  # 兼容旧字段名（旧 accrued = theoretical×claim）
     effective = (cb / spend) if spend > 0 else 0.0
     cb_report = spend * flat["product.cashback_effective"]
     return {
@@ -231,9 +263,20 @@ def cb_breakdown(spend: float, flat: dict, strict: dict) -> dict:
         "category_multiplier": cat_mult,
         "theoretical": theoretical,
         "claim_rate": claim,
-        "accrued": accrued,
+        # 五段式
+        "earned_ratio": earned_ratio,
+        "earned": earned,
+        "redemption_ratio": redemption,
+        "redeemed": redeemed,
+        "expired_ratio": expired_ratio,
+        "expired": expired,
+        "reversal_ratio": reversal_ratio,
+        "reversed": reversed_amt,
+        "after_reversal": after_reversal,
         "annual_cap": cap,
-        "capped": accrued > cap,
+        "capped": after_reversal > cap,
+        # 兼容字段
+        "accrued": accrued,
         "cashback_strict": cb,
         "effective_rate_strict": effective,
         "cashback_report": cb_report,

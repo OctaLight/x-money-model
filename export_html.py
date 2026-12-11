@@ -24,6 +24,7 @@ from src import engine as E
 from src import scenarios as S
 from src import ingest as I
 from src import strict_engine as SE
+from src import cohort_engine as CE
 
 
 def html_escape(s) -> str:
@@ -336,6 +337,42 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
     body.append(f'<tr style="font-weight:600;background:#f8fafc"><td>合计</td>'
                 f'<td class="neg">{fmt_money(sr["gap_total"])}</td></tr>')
     body.append('</tbody></table>')
+
+    # 7c · 订阅权益经济 + 用户群体模型（v1.2.3 P2）
+    cohort_cfg = CE.load_cohort(str(ROOT))
+    cr = CE.run_cohorts(flat, strict_flat, cohort_cfg)
+    cs = cr["summary"]
+    body.append('<h2>7c · 订阅权益经济 + 用户群体加权（v1.2.3）</h2>')
+    body.append('<p class="footnote">回答商业闭环：平台用 6% APY + Cashback 换取订阅、余额沉淀与消费，'
+                '最终能否整体盈利？用户侧 Benefit = Δ利息+Δ返现，NetBenefit = Benefit−订阅费；'
+                '平台侧 IncrementalValue = 增量订阅+增量资金收益+增量IC−增量利息−增量返现−增量运营。'
+                '五类用户数量/余额/消费/uplift 均为示意值。</p>')
+    body.append('<table><thead><tr><th>类型</th><th>人数</th><th>余额</th><th>消费</th>'
+                '<th>用户净惠</th><th>平台增量价值</th><th>全量贡献/人</th><th>加权全量贡献</th></tr></thead><tbody>')
+    for x in cr["rows"]:
+        w = x["weighted"]
+        body.append(f'<tr><td>{x["label"]}</td><td>{x["users"]:,}</td>'
+                    f'<td>{fmt_money(x["platform"]["balance"])}</td>'
+                    f'<td>{fmt_money(x["platform"]["spend"])}</td>'
+                    f'<td>{fmt_money(x["user"]["net_benefit"])}</td>'
+                    f'<td class="{"" if x["platform"]["incremental_value"]>=0 else "neg"}">{fmt_money(x["platform"]["incremental_value"])}</td>'
+                    f'<td class="neg">{fmt_money(x["full"]["net_contribution_strict"])}</td>'
+                    f'<td class="neg">{fmt_money(w["full_contribution"])}</td></tr>')
+    body.append('</tbody></table>')
+    body.append('<table><thead><tr><th>群体汇总指标</th><th>数值</th></tr></thead><tbody>')
+    body.append(f'<tr><td>资金池总额</td><td>{fmt_money(cs["deposit_pool"])}</td></tr>')
+    body.append(f'<tr><td>支付总额</td><td>{fmt_money(cs["payment_volume"])}</td></tr>')
+    body.append(f'<tr><td>总人数 / 户均余额</td><td>{cs["total_users"]:,} / {fmt_money(cs["avg_balance_per_user"])}</td></tr>')
+    body.append(f'<tr><td>平台整体全量净贡献</td><td class="neg">{fmt_money(cs["full_total_contribution"])}</td></tr>')
+    body.append(f'<tr><td>权益激励增量总价值</td><td class="neg">{fmt_money(cs["incremental_total_value"])}</td></tr>')
+    body.append(f'<tr><td>用户侧净实惠合计</td><td>{fmt_money(cs["user_net_benefit_total"])}</td></tr>')
+    body.append(f'<tr style="font-weight:600;background:#f8fafc"><td>整体结论（示意）</td>'
+                f'<td>{"盈利" if cs["profitable"] else "亏损"}</td></tr>')
+    body.append('</tbody></table>')
+    body.append('<div class="footnote">D 类（DD 免订阅拿 6%）用户净惠最高却零订阅费——'
+                '最伤路径在群体层面被放大。整体盈亏依赖真实分层数据，当前仅作结构性演示。'
+                '参数见 config/cohort_params.json。</div>')
+
     body.append('<div class="footnote">数据来源边界见 data/PROVENANCE.md；严格参数定义见 config/strict_params.json。</div>')
 
     # footer
@@ -366,6 +403,8 @@ def main() -> int:
     ap.add_argument("--baseline", default="config/baseline_params.json")
     ap.add_argument("--csv", default=None)
     ap.add_argument("--out", default="output/model_report.html")
+    ap.add_argument("--force-observations", action="store_true",
+                    help="v1.2.3：与 main.py 一致，强制接入未通过校验的观测数据（风险自负）")
     args = ap.parse_args()
 
     cfg = json.loads((ROOT / args.baseline).read_text(encoding="utf-8"))
@@ -375,15 +414,19 @@ def main() -> int:
     source_label = "baseline_params.json"
     if args.csv:
         csv_path = (ROOT / args.csv) if not Path(args.csv).is_absolute() else Path(args.csv)
-        rows = I.read_observations(str(csv_path))
-        if rows:
-            latest = I.latest(rows)
-            overrides = {k: v for k, v in latest.items()
-                         if k not in ("as_of", "source", "confidence", "note", "provenance")}
-            overrides["source"] = latest.get("source", "")
-            updated, log = P.apply_overrides(cfg, overrides)
-            flat = P.flatten(updated)
-            source_label = f"{latest.get('as_of')} ({latest.get('source')})"
+        # v1.2.3（P0-1）：与 main.py 共用统一数据出口，消除宽松转换漏洞
+        load = I.load_and_validate_observations(str(csv_path), cfg, force=args.force_observations)
+        if load["blocked"]:
+            print(f"[CSV BLOCK] 观测数据校验未通过（{len(load['issues'])} 项）：")
+            for kind, msg in load["issues"]:
+                print(f"  - [{kind}] {msg}")
+            print("已阻断 HTML 报告生成（与 main.py 同一规则）。修正 CSV 后重试。")
+            return 2
+        if load["rows"]:
+            flat = load["flat"]
+            latest = load["latest"]
+            source_label = f"{latest.get('as_of')} ({load['source']})"
+            print(f"[CSV OK] HTML 入口已应用 {latest.get('as_of')} 观测（strict 转换 + 统一校验）")
 
     scs = S.run_scenarios(flat)
     grid = S.sensitivity_grid(flat, metric="break_even_balance")

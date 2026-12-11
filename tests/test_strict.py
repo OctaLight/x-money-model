@@ -242,10 +242,68 @@ def test_standardized_comparison() -> None:
     chk("headline delta ≠ 同口径现金 gap", abs(dv["headline"]["delta"] - st["cash_gap"]) > 1, True)
 
 
+def test_ic_network_cap_governance() -> None:
+    """P1-1/P1-2：监管上限 vs 实际网络费率 + 法定豁免（v1.2.3）。"""
+    print("\n[TEST 11] P1-1/2：IC 上限治理与法定豁免（v1.2.3）")
+    flat, strict = base()
+    ic = SE.ic_breakdown(20000, flat, strict)
+    # 默认网络费率 = 上限，上限未起作用（相等时取等）
+    chk("默认每笔 = 上限 0.245", round(ic["regulated_per_txn"], 4), 0.245, 1e-9)
+    chk("监管上限字段存在", round(ic["regulated_cap_per_txn"], 4), 0.245, 1e-9)
+    chk("网络费率字段存在", round(ic["regulated_network_per_txn"], 4), 0.245, 1e-9)
+    chk("默认上限未绑定（相等）", ic["reg_cap_binding"], False)
+    # 网络费率低于上限 → 取网络费率（实际收入下降，不再把上限当收入）
+    s2 = dict(strict); s2["interchange.network_interchange_per_txn"] = 0.20
+    ic2 = SE.ic_breakdown(20000, flat, s2)
+    chk("网络费率低于上限时取 0.20", round(ic2["regulated_per_txn"], 4), 0.20, 1e-9)
+    chk("网络更低时约束来自网络（上限未绑定）", ic2["reg_cap_binding"], False)
+    chk("低网络费率→到账更低", ic2["ic_strict"] < ic["ic_strict"], True)
+    # 网络费率高于上限 → 被上限压住（上限绑定）
+    s2b = dict(strict); s2b["interchange.network_interchange_per_txn"] = 0.30
+    ic2b = SE.ic_breakdown(20000, flat, s2b)
+    chk("网络高于上限时取上限 0.245", round(ic2b["regulated_per_txn"], 4), 0.245, 1e-9)
+    chk("此时上限绑定", ic2b["reg_cap_binding"], True)
+    # 法定豁免：政府项目卡强制豁免，即使资产规模大 + regime=regulated
+    s3 = dict(strict); s3["interchange.statutory_exemption"] = "government_program"
+    s3["interchange.regime"] = "regulated"
+    ic3 = SE.ic_breakdown(20000, flat, s3)
+    chk("政府项目卡强制豁免", ic3["durbin_exempt"], True)
+    chk("法定豁免优先于 regime=regulated", ic3["statutory_exempt"], True)
+    chk("豁免用发行行费率表", round(ic3["exempt_per_txn"], 4), 0.55, 1e-9)
+    # 预付礼卡同样豁免
+    s4 = dict(strict); s4["interchange.statutory_exemption"] = "prepaid_gift_card"
+    chk("预付礼卡强制豁免", SE.ic_breakdown(20000, flat, s4)["durbin_exempt"], True)
+    # 交易类别被记录
+    chk("交易类别字段", ic["txn_category"], "debit_general")
+
+
+def test_cashback_five_stages() -> None:
+    """P1-3：返现五段式 Earned/Redeemed/Expired/Reversed/Capped（v1.2.3）。"""
+    print("\n[TEST 12] P1-3：返现五段式（v1.2.3）")
+    flat, strict = base()
+    cb = SE.cb_breakdown(20000, flat, strict)
+    chk("Earned = 510", round(cb["earned"], 2), 510, 0.01)
+    chk("Redeemed = 484.5", round(cb["redeemed"], 2), 484.5, 0.01)
+    chk("Expired = 25.5", round(cb["expired"], 2), 25.5, 0.01)
+    chk("Reversed = 0", round(cb["reversed"], 2), 0, 0.01)
+    chk("Earned = Redeemed + Expired", round(cb["earned"], 2),
+        round(cb["redeemed"] + cb["expired"], 2), 0.01)
+    chk("五段式默认 = 旧 accrued", round(cb["cashback_strict"], 2), 484.5, 0.01)
+    # 退款冲回率 20% → 现金成本下降
+    s2 = dict(strict); s2["cashback.reversal_ratio"] = 0.20
+    cb2 = SE.cb_breakdown(20000, flat, s2)
+    chk("Reversed = 484.5×20%", round(cb2["reversed"], 2), 96.9, 0.01)
+    chk("冲回后成本 = 387.6", round(cb2["cashback_strict"], 2), 387.6, 0.01)
+    # 封顶仍然生效
+    s3 = dict(strict); s3["cashback.annual_cap"] = 300
+    chk("封顶生效", SE.cb_breakdown(20000, flat, s3)["capped"], True)
+
+
 def main() -> int:
     for t in (test_isolation, test_nfc_balance_sheet, test_ic_layers, test_cb_layers,
               test_attribution, test_osb_period, test_nq_quadrants,
-              test_data_validation, test_gap_identity, test_standardized_comparison):
+              test_data_validation, test_gap_identity, test_standardized_comparison,
+              test_ic_network_cap_governance, test_cashback_five_stages):
         t()
     print()
     print("=" * 70)

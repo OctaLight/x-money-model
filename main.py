@@ -22,6 +22,7 @@ from src import engine as E
 from src import scenarios as S
 from src import ingest as I
 from src import strict_engine as SE
+from src import cohort_engine as CE
 
 
 def hr(t: str) -> None:
@@ -58,64 +59,47 @@ def main() -> int:
 
     if args.csv:
         csv_path = (ROOT / args.csv) if not Path(args.csv).is_absolute() else Path(args.csv)
-        rows = I.read_observations(str(csv_path))
+        # v1.2.3（P0-1）：两个入口共用同一套数据接入规则（结构/取值/日期/严格转换）
+        load = I.load_and_validate_observations(str(csv_path), cfg, force=args.force_observations)
+        if load["blocked"]:
+            print(f"\n[CSV BLOCK] 观测数据校验未通过（{len(load['issues'])} 项）：")
+            for kind, msg in load["issues"]:
+                print(f"  - [{kind}] {msg}")
+            print("\n  已阻断数据接入（默认）。修正 CSV 后重试；")
+            print("  若确认仍要喂入该异常数据，请显式加 --force-observations。")
+            print("  注意：force 仅放行结构/取值告警，非法布尔/非有限数仍会被严格转换拦截。")
+            return 2
+        if load["issues"]:
+            # force 模式：有告警但被显式放行
+            print(f"\n[CSV FORCE] {len(load['issues'])} 项告警被 --force-observations 放行：")
+            for kind, msg in load["issues"]:
+                print(f"  - [{kind}] {msg}")
+        else:
+            print("\n[CSV OK] 结构 + 取值域 / 布尔 / 有限数值 / 消费-笔数一致性校验全部通过")
+        rows = load["rows"]
         if rows:
-            # v1.2.1：校验从「警告」升级为「阻断」——脏数据默认不得进入计算
-            val_issues = I.validate_observations(rows)   # 结构：日期(真日历)/必需列/重复
-            range_issues = I.validate_values(rows)      # 取值域/非法布尔/消费-笔数一致性
-            all_issues = ([("结构", x) for x in val_issues]
-                          + [("取值", x) for x in range_issues])
-            if all_issues:
-                print(f"\n[CSV BLOCK] 观测数据校验未通过（{len(all_issues)} 项）：")
-                for kind, msg in all_issues:
-                    print(f"  - [{kind}] {msg}")
-                if not args.force_observations:
-                    print("\n  已阻断数据接入（默认）。修正 CSV 后重试；")
-                    print("  若确认仍要喂入该异常数据，请显式加 --force-observations。")
-                    print("  注意：force 模式仍会用严格转换，非法布尔/非数值将直接抛错。")
-                    return 2
-                print("\n  [FORCE] 用户显式指定 --force-observations，继续接入（风险自负）。")
-            else:
-                print("\n[CSV OK] 结构 + 取值域 / 布尔 / 消费-笔数一致性校验全部通过")
-            base_flat = dict(flat)          # 未覆盖基线：时间序列的起点
-            latest = I.latest(rows)
-            # 应用 override：跳过元字段（含 v1.2.0 新增的 provenance）
-            overrides = {k: v for k, v in latest.items()
-                         if k not in ("as_of", "source", "confidence", "note", "provenance")}
-            overrides["source"] = latest.get("source", "")
-            unknown_cols = P.unknown_override_columns(overrides)
+            latest = load["latest"]
+            unknown_cols = load.get("unknown_cols", [])
             if unknown_cols:
                 print(f"\n[WARN] {len(unknown_cols)} 个 CSV 列无参数映射，将被忽略: "
                       f"{', '.join(unknown_cols)}")
-            try:
-                # v1.2.1：数据接入主流程统一使用严格转换，非法值抛异常而非静默降级
-                updated, log = P.apply_overrides(cfg, overrides, strict=True)
-            except ValueError as exc:
-                print(f"\n[CSV BLOCK] 参数转换失败（严格模式）：{exc}")
-                print("  该值无法通过严格校验，已拒绝接入。修正后重试。")
-                return 2
-            flat = P.flatten(updated)
-            print(f"\n[OBS] 已应用 {latest.get('as_of')} 观测 (source={latest.get('source')}, "
-                  f"provenance={latest.get('provenance', 'unspecified')})")
-            if latest.get("provenance"):
+            flat = load["flat"]
+            log = load["log"]
+            print(f"\n[OBS] 已应用 {latest.get('as_of')} 观测 (source={load['source']}, "
+                  f"provenance={load['provenance'] or 'unspecified'})")
+            if load["provenance"]:
                 print("      注：示意值覆盖后仍是示意值，不因进入 CSV 而成为观测事实（见 data/PROVENANCE.md）")
             if log:
                 print(f"      覆盖 {len(log)} 项:")
                 for e in log:
                     print(f"        · {e['field']}: {e['old']} → {e['new']}")
-            diffs = I.diff(rows)
+            diffs = load["diffs"]
             if diffs:
                 last = diffs[-1]
                 print(f"\n[DIFF] {last['from_date']} → {last['to_date']} 的字段变化:")
                 for k, v in last["changed"].items():
                     print(f"        · {k}: {v['from']} → {v['to']}")
-            # 时间序列：每个观测点基于基线独立覆盖，展示关键指标演化
-            # v1.2.1：strict=True，时间序列同样拒绝静默吞掉脏数据
-            try:
-                ts = S.time_series(base_flat, rows, strict=True)
-            except ValueError as exc:
-                print(f"\n[CSV BLOCK] 时间序列参数转换失败（严格模式）：{exc}")
-                return 2
+            ts = load["time_series"]
             if ts:
                 print("\n[TS] 观测时间序列（关键指标演化，各点独立覆盖基线）:")
                 print(f"  {'as_of':<12}{'净贡献':>10}{'NFC':>10}{'覆盖点':>10}{'公司级BE':>12}")
@@ -307,6 +291,33 @@ def main() -> int:
           f"  分成后置 {fmt_m(ic['used']['partner_share_amount'])}")
     print(f"    → strict IC {fmt_m(ic['ic_strict'])} vs report {fmt_m(ic['ic_report'])} "
           f"(report 高估 {fmt_m(ic['delta'])})")
+
+    # ---------- 8c. 订阅权益经济 + 用户群体模型（v1.2.3 P2）----------
+    hr("8c. 订阅权益经济 + 用户群体加权 · Subscription & Cohort Economics")
+    cohort_cfg = CE.load_cohort(str(ROOT))
+    cr = CE.run_cohorts(flat, strict_flat, cohort_cfg)
+    cs = cr["summary"]
+    print("  用户侧 Benefit = ΔInterest + ΔCashback；NetBenefit = Benefit − 订阅费")
+    print("  平台侧 IncrementalValue = 增量订阅 + 增量资金收益 + 增量IC − 增量利息 − 增量返现 − 增量运营")
+    print(f"  {'类型':<22}{'人数':>9}{'用户净惠':>12}{'平台增量':>12}{'全量贡献':>12}{'加权全量':>16}")
+    def fmt_big(v):
+        return f"{v/1e6:>+,.1f}M" if abs(v) >= 1e6 else f"{v:>+,.0f}"
+    for x in cr["rows"]:
+        print(f"  {x['label']:<22}{x['users']:>9,}{fmt_m(x['user']['net_benefit']):>12}"
+              f"{fmt_m(x['platform']['incremental_value']):>12}"
+              f"{fmt_m(x['full']['net_contribution_strict']):>12}"
+              f"{fmt_big(x['weighted']['full_contribution']):>16}")
+    print(f"  {'─'*84}")
+    print(f"  资金池总额 {fmt_big(cs['deposit_pool'])}  支付总额 {fmt_big(cs['payment_volume'])}  "
+          f"总人数 {cs['total_users']:,}  户均余额 {fmt_m(cs['avg_balance_per_user'])}")
+    print(f"  平台整体全量净贡献 {fmt_big(cs['full_total_contribution'])} "
+          f"(人均 {fmt_m(cs['full_per_user'])}) → "
+          f"{'盈利' if cs['profitable'] else '亏损（示意参数下）'}")
+    print(f"  权益激励增量总价值 {fmt_big(cs['incremental_total_value'])} "
+          f"(人均 {fmt_m(cs['incremental_per_user'])})")
+    print(f"  用户侧净实惠合计 {fmt_big(cs['user_net_benefit_total'])} ← 用户拿到的 Δ利息+Δ返现−订阅费")
+    print("  注：D 类（DD 免订阅拿 6%）用户净惠最高却零订阅费——最伤路径在群体层面被放大。")
+    print("  五类用户参数均为 assumed 示意值，整体盈亏仅为结构性演示，非 X Money 实际经营结论。")
 
     # ---------- 9. 回归断言 ----------
     hr("9. 回归校验 (与 v1.2.0 report 基线期望值对比)")

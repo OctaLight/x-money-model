@@ -27,6 +27,9 @@ jobs:
       - name: Strict caliber tests (IC/Durbin, 3-caliber, blocking validation)
         run: python tests/test_strict.py
 
+      - name: Cohort economics tests (subscription benefit, A-E cohorts)
+        run: python tests/test_cohort.py
+
       - name: Run model with assertions
         run: python main.py
 
@@ -38,6 +41,12 @@ jobs:
           printf 'as_of,source,confidence,is_qualified\n2026-99-99,test,high,maybe\n' > /tmp/bad.csv
           python main.py --csv /tmp/bad.csv > /tmp/bad.log 2>&1 && exit 1 || test $? -eq 2
           grep -q "CSV BLOCK" /tmp/bad.log
+
+      - name: Verify HTML export also blocks bad CSV (unified ingest)
+        run: |
+          printf 'as_of,source,confidence,funding_yield\n2026-12-01,test,high,nan\n' > /tmp/bad_html.csv
+          python export_html.py --csv /tmp/bad_html.csv > /tmp/bad_html.log 2>&1 && exit 1 || test $? -eq 2
+          grep -q "CSV BLOCK" /tmp/bad_html.log
 
       - name: Verify HTML export
         run: |

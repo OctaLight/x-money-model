@@ -1,0 +1,76 @@
+{
+  "meta": {
+    "model_name": "X Money Subscription & Cohort Economics Parameters",
+    "version": "1.0.0",
+    "paired_with": ["config/baseline_params.json", "config/strict_params.json"],
+    "purpose": "v1.2.3 P2：订阅权益经济 + 五类用户群体加权模型。所有参数均为 assumed 示意值。",
+    "disclaimer": "用户数量/余额/消费/uplift 均无公开数据，全部为示意假设。填入真实分层数据前，输出只能作敏感性对照，不可作为 X Money 整体盈亏结论。",
+    "changelog": [
+      "1.0.0 (2026-12-11): 初版。用户侧 Benefit/NetBenefit、平台侧 IncrementalValue 六项分解、五类用户(A-E)加权、资金池与平台整体净贡献。"
+    ]
+  },
+  "subscription_benefit": {
+    "market_apy": {
+      "value": 0.02, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：用户若不使用 X Money 可获得的市场储蓄利率（对照基准）",
+      "note": "用于计算用户侧增量利息 ΔInterest = balance×(X Money 有效 APY − market_apy)。"
+    },
+    "market_cashback": {
+      "value": 0.01, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：用户其他支付工具的常规返现率（对照基准）",
+      "note": "用于计算用户侧增量返现 ΔCashback = spend×(生效返现 − market_cashback)。"
+    },
+    "balance_uplift_paid": {
+      "value": 0.30, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：付费订阅用户因 6% 权益而多沉淀的余额比例",
+      "note": "Balance_actual = Balance_baseline×(1+uplift)。回答『高 APY 是否带来更多资金沉淀』。"
+    },
+    "balance_uplift_dd_free": {
+      "value": 0.30, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：DD 免订阅用户同样拿 6%，余额提升与付费用户相当",
+      "note": "这类用户拿走权益却不付订阅费，是平台最伤路径（对应 D 类）。"
+    },
+    "spend_uplift_paid": {
+      "value": 0.20, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：付费订阅用户因返现权益而提高的消费比例",
+      "note": "回答『Cashback 是否提高消费频率/规模』。"
+    },
+    "spend_uplift_dd_free": {
+      "value": 0.10, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：免订阅用户返现档较低，消费提升较弱",
+      "note": "DD 免订阅用户返现行为弱于付费用户。"
+    }
+  },
+  "cohorts": {
+    "A": {
+      "label": "A 高余额/低消费/付费订阅",
+      "users": 100000, "avg_balance": 50000, "annual_spend": 5000,
+      "subscribed": true, "is_qualified": true, "cashback_nominal": 0.02,
+      "note": "被 6% 吸引沉淀大额余额，但消费少；订阅费是主要收入来源。"
+    },
+    "B": {
+      "label": "B 高余额/高消费/付费订阅",
+      "users": 80000, "avg_balance": 50000, "annual_spend": 30000,
+      "subscribed": true, "is_qualified": true, "cashback_nominal": 0.03,
+      "note": "理想用户：余额与消费双高，订阅+interchange 共同贡献。"
+    },
+    "C": {
+      "label": "C 低余额/高消费/付费订阅",
+      "users": 120000, "avg_balance": 2000, "annual_spend": 25000,
+      "subscribed": true, "is_qualified": true, "cashback_nominal": 0.03,
+      "note": "高频支付用户：interchange 是主要贡献，余额补贴成本小。"
+    },
+    "D": {
+      "label": "D 高余额/低消费/DD免订阅",
+      "users": 60000, "avg_balance": 60000, "annual_spend": 3000,
+      "subscribed": false, "is_qualified": true, "cashback_nominal": 0.02,
+      "note": "最伤路径：靠工资直存拿 6% 却不付订阅费，余额补贴成本最高。"
+    },
+    "E": {
+      "label": "E 低余额/低消费/免费",
+      "users": 200000, "avg_balance": 500, "annual_spend": 1000,
+      "subscribed": false, "is_qualified": false, "cashback_nominal": 0.015,
+      "note": "长尾低成本用户：4% 基础利率、无订阅，贡献接近中性。"
+    }
+  }
+}
