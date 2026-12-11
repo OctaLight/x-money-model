@@ -1,0 +1,69 @@
+# 数据来源与口径边界（Provenance）
+
+> v1.2.0 新增。目的：明确区分「真实公开披露」「基于公开数据推导」「人为设定示意」三类数据，
+> 防止把历史假设喂进 CSV 后误当成真实经营数据。
+
+## 一、三类来源定义
+
+| 类别 | 标记（status） | 含义 | 可否作为事实引用 |
+|---|---|---|---|
+| 公开披露 | `public` / `public_approx` | X 官方条款页、公开定价等可直接查证 | 是（注明日期） |
+| 公开推导 | `derived` | 由公开数据 + 明确公式推导（如 FOMC 利率锚） | 有条件（附推导） |
+| 示意假设 | `assumed` / `assumed_unverified` / `illustrative` | 无公开数据，人为设定用于演示 | **否** |
+
+## 二、基准参数逐字段归属（config/baseline_params.json）
+
+### 公开披露（public / public_approx）
+
+| 参数 | 值 | 来源 |
+|---|---|---|
+| `product.user_apy` | 6% | X 官方利率页（2026-12-01 生效） |
+| `product.apy_tier1_rate` / `cap` / `tier2_rate` | 6% / $150k / 4% | X 官方（2026-12-01） |
+| `product.apy_base_rate` | 4% | X 官方（非合格基础利率） |
+| `product.cashback_nominal` | 3% | X 官方 nominal（up to 3%） |
+| `product.premium_annual_fee` | $360 | X 订阅档公开定价（档位有差异，故 approx） |
+| `coverage.ny_zero_apy` | true | X 官方条款：NY 居民 0% |
+| `coverage.ny_ma_live` | true | 公开报道（2026 下半年） |
+
+### 公开推导（derived）
+
+| 参数 | 值 | 推导 |
+|---|---|---|
+| `funding.funding_yield` | 4% | FOMC 目标区间 3.75–4.00% + HYSA 市场约 4.2% 的锚定（含判断成分） |
+| `policy.target_cashback_headroom` | 0 | = affordable_cashback_rate − cashback_effective |
+
+### 示意假设（assumed / assumed_unverified）——不可当事实
+
+| 参数 | 值 | 为何是假设 |
+|---|---|---|
+| `product.cashback_effective` | 2% | MCC 排除、资格、领取率的综合估计，X 未披露 |
+| `value.eco_value_annual` | $100 | Creator/Ads 增量价值，无公开数据 |
+| `value.ltv_base_3y` / `ltv_money_3y` / `ltv_incremental_3y` | $1500 / $2350 / $850 | 用户价值示意，增量为差额且**未经验证** |
+| `behavior.avg_balance` | $10,000 | 户均余额不可得 |
+| `behavior.annual_spend` | $20,000 | = 400 笔 × $50，均笔本身是假设 |
+| `behavior.primary_account_ratio` | 0.5 | 主账户 vs 第二钱包占比无公开数据，最大未量化变量 |
+| `payments.interchange_rate` | 0.5% | Durbin 受限档估算，合作行实际档位需观察 |
+| `payments.avg_ticket` / `annual_txn_count` | $50 / 400 | 测算口径，非披露值 |
+| `costs.ops_cost_annual` | $50 | 银行/运营/风控合计示意 |
+| `costs.risk_cost_annual` | $0 | 预留位，当前为 Gross 口径 |
+| `policy.min_subsidy_roi` | 5.0 | 资本配置门槛示意 |
+
+## 三、观测模板逐行 provenance（data/observations_template.csv）
+
+| as_of | 原 source | 修正后 source | provenance | 真实/示意分界 |
+|---|---|---|---|---|
+| 2025-12-31 | ~~X_Corp_10Q~~ | `ILLUSTRATIVE_NOT_10Q` | `illustrative_assumption` | **整行示意**，非 SEC 10-Q 披露数字。原标记误导，已纠正 |
+| 2026-06-30 | ~~X_Corp_10Q_FedReanchor~~ | `FED_REANCHOR_ASSUMED` | `derived_from_public_fed_plus_assumed_balance` | 仅 funding_yield 的 4.5%→锚定 FOMC；余额/消费仍示意 |
+| 2026-12-01 | `X_Money_public_terms` | 保持 | `public_terms_rate_plus_assumed_behavior` | 仅 APY 分层/资格/NY 条款来自官方；余额/消费/成本仍示意 |
+
+> 关键：`source` 列现在标注**该行整体的数据性质**，`provenance` 列标注**推导路径**。
+> 二者都不意味着该行所有字段都是公开数据。逐字段归属始终以第二节的 status 表为准。
+
+## 四、喂数时的边界规则
+
+1. 读取 CSV 后先跑 `ingest.validate_observations()`（结构）+ `ingest.validate_values()`（取值域），
+   任一有告警须人工确认后再采用。
+2. 覆盖参数时，`apply_overrides()` 用宽松 `_coerce` 仅为兼容；需要严格拒绝脏数据时用 `_coerce_strict`。
+3. 任何被 `overridden_from` 记录的字段，其新值来源沿用该行的 provenance——
+   **示意值覆盖后仍是示意值**，不会因为进了 CSV 就变成观测事实。
+4. 对外引用结论时，须同时披露该结论依赖的参数中 `assumed` 类占比。

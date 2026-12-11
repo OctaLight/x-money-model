@@ -91,9 +91,11 @@ def unknown_override_columns(overrides: dict) -> list:
     用于告警：CSV 里出现文档承诺但代码无映射的列时，应明确提示而不是静默忽略。
     "source" 仅为审计字段（记录覆盖来源），不计入未知列。
     """
+    # 元字段：source / provenance 是审计标注，不参与参数覆盖，不计入未知列
+    meta_cols = {"source", "provenance", "confidence"}
     return sorted(
         col for col in overrides
-        if col != "source" and col not in OBSERVATION_MAP
+        if col not in meta_cols and col not in OBSERVATION_MAP
     )
 
 
@@ -127,7 +129,11 @@ def apply_overrides(params: dict, overrides: dict) -> tuple:
 
 
 def _coerce(raw, current):
-    """按当前值类型做安全转换。"""
+    """按当前值类型做安全转换（宽松版，保留兼容）。
+
+    v1.1.3 行为：非法布尔静默转 False、无法解析的数字沿用原值。
+    该行为对历史数据兼容，但会掩盖输入错误 —— 严格校验请用 _coerce_strict。
+    """
     if isinstance(current, bool):
         if isinstance(raw, bool):
             return raw
@@ -137,6 +143,64 @@ def _coerce(raw, current):
             num = float(str(raw).replace("%", "").replace("$", "").replace(",", "").strip())
         except ValueError:
             return current
+        if "%" in str(raw):
+            num = num / 100.0
+        return int(num) if isinstance(current, int) else num
+    return raw
+
+
+# v1.2.0 修正代码问题3：字段合法取值域。用于严格校验，拒绝脏数据进入计算。
+OBSERVATION_BOUNDS = {
+    # 字段名: (下限, 上限, 说明)；None 表示不限
+    "user_apy": (0.0, 1.0, "利率应在 0–100%"),
+    "apy_tier1_rate": (0.0, 1.0, "利率应在 0–100%"),
+    "apy_tier2_rate": (0.0, 1.0, "利率应在 0–100%"),
+    "apy_base_rate": (0.0, 1.0, "利率应在 0–100%"),
+    "funding_yield": (0.0, 1.0, "资金收益率应在 0–100%"),
+    "cashback_nominal": (0.0, 1.0, "名义返现率应在 0–100%"),
+    "cashback_effective": (0.0, 1.0, "生效返现率应在 0–100%"),
+    "interchange_rate": (0.0, 1.0, "交换费率应在 0–100%"),
+    "avg_balance": (0.0, None, "余额不得为负"),
+    "annual_spend": (0.0, None, "年消费不得为负"),
+    "avg_ticket": (0.0, None, "均笔消费不得为负"),
+    "annual_txn_count": (0.0, None, "交易笔数不得为负"),
+    "premium_annual_fee": (0.0, None, "订阅费不得为负"),
+    "ops_cost_annual": (0.0, None, "运营成本不得为负"),
+    "risk_cost_annual": (0.0, None, "风控成本不得为负"),
+    "ltv_base_3y": (0.0, None, "LTV 不得为负"),
+    "ltv_money_3y": (0.0, None, "LTV 不得为负"),
+    "ltv_incremental_3y": (0.0, None, "增量 LTV 不得为负"),
+    "ltv_horizon_years": (0.0, None, "LTV 年数不得为负"),
+    "primary_account_ratio": (0.0, 1.0, "占比应在 0–100%"),
+    "min_subsidy_roi": (0.0, None, "ROI 门槛不得为负"),
+}
+
+BOOL_FIELDS = ("is_qualified", "is_ny_resident")
+_TRUE_TOKENS = {"1", "true", "yes", "y", "t"}
+_FALSE_TOKENS = {"0", "false", "no", "n", "f"}
+
+
+def is_valid_bool(raw) -> bool:
+    """严格判断布尔输入是否合法（宽松版会把非法值静默转 False）。"""
+    if isinstance(raw, bool):
+        return True
+    token = str(raw).strip().lower()
+    return token in _TRUE_TOKENS or token in _FALSE_TOKENS
+
+
+def _coerce_strict(raw, current):
+    """严格版转换：非法输入抛出 ValueError，绝不静默降级。"""
+    if isinstance(current, bool):
+        if isinstance(raw, bool):
+            return raw
+        if not is_valid_bool(raw):
+            raise ValueError("非法布尔值 %r（合法：true/false/1/0/yes/no）" % raw)
+        return str(raw).strip().lower() in _TRUE_TOKENS
+    if isinstance(current, (int, float)) and not isinstance(current, bool):
+        try:
+            num = float(str(raw).replace("%", "").replace("$", "").replace(",", "").strip())
+        except (ValueError, TypeError):
+            raise ValueError("无法解析的数值 %r" % raw)
         if "%" in str(raw):
             num = num / 100.0
         return int(num) if isinstance(current, int) else num

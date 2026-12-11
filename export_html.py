@@ -23,6 +23,7 @@ from src import params as P
 from src import engine as E
 from src import scenarios as S
 from src import ingest as I
+from src import strict_engine as SE
 
 
 def html_escape(s) -> str:
@@ -262,6 +263,65 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
     else:
         body.append('<p class="footnote">当前基线无警示 ✓</p>')
 
+    # 双轨口径对照（v1.2.0 审查修正）
+    strict_cfg = SE.load_strict(str(ROOT))
+    strict_flat = SE.flatten_strict(strict_cfg)
+    dv = SE.dual_view(flat, strict_flat)
+    sr = dv["strict"]
+    body.append('<h2>7b · 双轨口径对照：report（冻结） vs strict（9 项修正）</h2>')
+    body.append('<p class="footnote">report 口径复现报告 v1.2，保持不变；strict 口径承载 2026-12-11 审查的 9 项修正。'
+                'strict 参数均为 assumed 示意值，仅作结构化保守建模对照，非实际经营数据。</p>')
+    body.append('<table><thead><tr><th>指标</th><th>report 口径</th><th>strict 口径</th><th>差额</th></tr></thead><tbody>')
+    body.append(f'<tr><td>年度净贡献（现金口径）</td><td>{fmt_money(dv["headline"]["net_contribution_report"])}</td>'
+                f'<td>{fmt_money(dv["headline"]["net_contribution_strict"])}</td>'
+                f'<td class="neg">{fmt_money(dv["headline"]["delta"])}</td></tr>')
+    body.append(f'<tr><td>Optimal Subsidized Balance</td><td>{fmt_money(dv["headline"]["osb_report"])}</td>'
+                f'<td>{fmt_money(dv["headline"]["osb_strict"])}</td>'
+                f'<td>分子分母同为 3 年</td></tr>')
+    body.append('</tbody></table>')
+    body.append('<h3>9 项修正落点</h3>')
+    body.append('<table><thead><tr><th>审查问题</th><th>report 口径</th><th>strict 口径</th></tr></thead><tbody>')
+    nf, ic, cb, sub = sr["nfc"], sr["ic"], sr["cb"], sr["subscription"]
+    fixes = [
+        ("1 · NFC 资金成本", fmt_money(nf["nfc_report"]),
+         f'{fmt_money(nf["nfc_strict"])}（利息{fmt_money(nf["interest_paid"])}−资产收益{fmt_money(nf["asset_return"])}'
+         f'+银行分成{fmt_money(nf["bank_share"])}+附加{fmt_money(nf["ancillary_total"])}）'),
+        ("2 · IC 交换费", fmt_money(ic["ic_report"]),
+         f'{fmt_money(ic["ic_strict"])}（比例+固定费−退款−拒付−分成；受限/豁免双口径）'),
+        ("3 · 返现成本", fmt_money(cb["cashback_report"]),
+         f'{fmt_money(cb["cashback_strict"])}（有效费率 {fmt_pct(cb["effective_rate_strict"])}；合格×名义×领取×类别）'),
+        ("4 · 订阅归因", f'{fmt_money(sub["total_subscription"])} 全额',
+         f'增量仅 {fmt_money(sub["incremental_subscription"])}（{fmt_pct(sub["incremental_ratio"],0)}）'),
+        ("5 · 生态价值", "eco 计入净贡献", "三口径分列：现金 / 间接生态 / 综合战略"),
+    ]
+    for name, rep, st in fixes:
+        body.append(f'<tr><td>{name}</td><td>{rep}</td><td>{st}</td></tr>')
+    body.append('</tbody></table>')
+    body.append('<h3>strict 三口径价值分列（修正问题5）</h3>')
+    body.append('<table><thead><tr><th>口径</th><th>金额</th><th>含义</th></tr></thead><tbody>')
+    body.append(f'<tr><td>直接现金贡献</td><td>{fmt_money(sr["value"]["direct_cash_contribution"])}</td>'
+                '<td>现金口径净贡献，不含 eco</td></tr>')
+    body.append(f'<tr><td>间接生态价值</td><td>{fmt_money(sr["value"]["indirect_eco_value"])}</td>'
+                '<td>可归因部分，不可当现金</td></tr>')
+    body.append(f'<tr><td>综合战略价值</td><td>{fmt_money(sr["value"]["strategic_value"])}</td>'
+                '<td>现金 + 可归因生态</td></tr>')
+    body.append('</tbody></table>')
+    body.append('<h3>strict vs report 差额归因（恒等式：合计 = 五项之和）</h3>')
+    body.append('<table><thead><tr><th>归因项</th><th>金额</th></tr></thead><tbody>')
+    labels = {
+        "nfc_understatement": "NFC 资金成本低估",
+        "ic_overstatement_vs_report": "IC 交换费高估",
+        "cb_understatement": "返现成本低估",
+        "subscription_attribution": "订阅非增量部分",
+        "eco_excluded": "eco 剔出现金口径",
+    }
+    for k, v in sr["gap_items"].items():
+        body.append(f'<tr><td>{labels.get(k,k)}</td><td class="neg">{fmt_money(v)}</td></tr>')
+    body.append(f'<tr style="font-weight:600;background:#f8fafc"><td>合计</td>'
+                f'<td class="neg">{fmt_money(sr["gap_total"])}</td></tr>')
+    body.append('</tbody></table>')
+    body.append('<div class="footnote">数据来源边界见 data/PROVENANCE.md；严格参数定义见 config/strict_params.json。</div>')
+
     # footer
     body.append('<h2>8 · 数据契约与可观测性</h2>')
     body.append('<p style="font-size:13px">本模型的输入分两类：</p>')
@@ -303,7 +363,7 @@ def main() -> int:
         if rows:
             latest = I.latest(rows)
             overrides = {k: v for k, v in latest.items()
-                         if k not in ("as_of", "source", "confidence", "note")}
+                         if k not in ("as_of", "source", "confidence", "note", "provenance")}
             overrides["source"] = latest.get("source", "")
             updated, log = P.apply_overrides(cfg, overrides)
             flat = P.flatten(updated)

@@ -1,16 +1,17 @@
 {
   "meta": {
     "model_name": "X Money Unit Economics Model",
-    "version": "1.1.3",
+    "version": "1.2.0",
     "calibrated_against": "X Money 公开条款 + 第三方验证 (2026-12-01 ~ 2026-12-10)",
     "previous_calibration": "X Money 支付体系对比分析 v1.2 (2026-09-05)",
-    "description": "基准参数集。除标注 status=public 的字段外，其余均为示意性假设，不代表 X Money 实际经营数据。v1.1.3 = v1.1.2 + DD 免订阅最伤路径专项情景（工资直存达标 6% + 零订阅，量化少收 $360 订阅费导致的净贡献从 −$90 恶化到 −$450）。",
+    "description": "基准参数集（report 口径，冻结）。除标注 status=public 的字段外，其余均为示意性假设，不代表 X Money 实际经营数据。v1.2.0 引入双轨口径：本文件为 report 口径，数值与历史版本完全一致；strict 口径承载 9 项审查修正，独立存放于 config/strict_params.json，由 src/strict_engine.py 计算，二者互不覆盖。",
     "conventions": {
       "rate_format": "小数，0.06 表示 6%",
       "period": "年度，除显式标注 _3y 为三年累计",
       "currency": "USD"
     },
     "changelog": [
+      "1.2.0 (2026-12-11): 双轨口径。report 口径（本文件）数值冻结；新增 strict 口径（config/strict_params.json + src/strict_engine.py）承载 9 项审查修正——问题1 NFC 拆资产负债表、问题2 IC 分层+Durbin 双口径、问题3 返现分项+上限、问题4 订阅增量归因、问题5 eco 三口径；代码1 Optimal 分母补 N 年（8500→2833）、代码2 NQ 四象限名实对齐、代码3 观测取值域校验+_coerce_strict、代码4 provenance 来源边界+PROVENANCE.md。strict 净贡献现金口径 −$606.25 vs report −$90，差额 −$516.25 归因闭合；新增 test_strict.py 71 项断言。",
       "1.1.3 (2026-12-11): 新增最伤路径专用情景 DD_FREE_6（qualifying DD 拿 6% 但零订阅）与 dd_free_breakdown() 归因函数——订阅基准 −$90 vs DD 免订阅 −$450，差额 −$360 精确等于少收订阅费，利息/返现/运营成本不变；CLI 4b-2 节专项展示；回归断言 24→33。",
       "1.1.2 (2026-12-11): 合并两条 v1.1.1 修复线——保留情景扩展（合格/非合格、NY 零利率、返现与订阅敏感性；effective_apy 支持 is_qualified / is_ny_resident）并恢复契约修复（--csv 默认跳过基线断言、显示层去硬编码、观测模板对齐 v1.1.2 基准并纳入分层/资格列、+6 项数据契约断言）。",
       "1.1.1 (2026-12-11): 增加合格 vs 非合格、NY 零利率独立情景；effective_apy 支持 is_qualified / is_ny_resident；返现与订阅敏感性情景组。",

@@ -1,7 +1,7 @@
 # X Money 数据分析模型
 
 > 基于《X Money 战略与商业模式分析 v1.2》构建的**可复算、可持续喂数**的四层模型。  
-> **当前版本 1.1.3**（2026-12-11）：在 v1.1.2 之上新增「DD 免订阅最伤路径」专项情景与差额归因——工资直存达标 6% 但不付订阅费，净贡献从 −$90 恶化到 −$450，缺口 −$360 精确等于少收的订阅费。
+> **当前版本 1.2.0**（2026-12-11）：引入**双轨口径**——`report` 口径冻结（完整复现报告 v1.2，历史断言全绿），`strict` 口径承载 9 项审查修正（资金成本/交换费/返现/订阅归因/生态价值 + 4 项公式与代码问题）。两套口径互不覆盖，并列输出，便于既保留历史可复现性、又给出更真实的保守测算。
 
 ---
 
@@ -27,20 +27,24 @@ x-money-model/
 ├── .github/
 │   └── workflows/ci.yml               # CI：回归测试 + 喂数冒烟 + HTML 导出校验
 ├── config/
-│   └── baseline_params.json           # 全部示意假设的单一来源（SoT）
+│   ├── baseline_params.json           # report 口径参数（冻结，SoT）
+│   └── strict_params.json             # strict 口径参数（9 项修正，均为 assumed 示意值）
 ├── data/
-│   └── observations_template.csv      # 观测数据模板（可覆盖列见 OBSERVATION_MAP）
+│   ├── observations_template.csv      # 观测数据模板（含 provenance 来源标注列）
+│   └── PROVENANCE.md                  # 逐字段来源边界：公开披露 / 公开推导 / 示意假设
 ├── src/
 │   ├── __init__.py
-│   ├── params.py                      # 参数层：定义、校验、覆盖
-│   ├── engine.py                      # 计算层：所有公式与口径（含 v1.2 修正）
-│   ├── scenarios.py                   # 情景层：四情景 + 敏感性矩阵 + 时间序列
-│   └── ingest.py                      # 数据接入：CSV 读取、校验、diff
+│   ├── params.py                      # 参数层：定义、校验（含取值域）、覆盖、_coerce_strict
+│   ├── engine.py                      # report 口径计算层（冻结）
+│   ├── strict_engine.py               # strict 口径计算层：9 项修正 + 双轨对照
+│   ├── scenarios.py                   # 情景层：四情景 + 资格四象限 + 敏感性 + 时间序列
+│   └── ingest.py                      # 数据接入：CSV 读取、结构校验、取值域校验、diff
 ├── output/
-│   └── model_report.html              # export_html.py 的输出（每次重跑覆盖）
+│   └── model_report.html              # export_html.py 的输出（含第 7b 节双轨对照）
 └── tests/
-    ├── test_reproduce.py              # 33 项回归断言
-    └── test_ingest.py                 # 观测层测试：CSV 读取/校验/diff/覆盖集成
+    ├── test_reproduce.py              # 33 项 report 口径回归断言
+    ├── test_ingest.py                 # 36 项观测层测试
+    └── test_strict.py                 # 71 项 strict 口径测试（9 项修正 + 恒等式）
 ```
 
 ---
@@ -48,21 +52,20 @@ x-money-model/
 ## 快速开始
 
 ```bash
-# 复现 v1.1.2 基线数字 + 自动回归校验（12 项主程序断言）
+# 复现 report 口径基线数字 + 回归校验（12 项主程序断言 + 第 8b 节双轨对照）
 python main.py
 
-# 用观测数据覆盖示意值 + 输出时间序列
+# 用观测数据覆盖示意值 + 输出时间序列（含取值域/来源校验）
 # 注：观测模式默认跳过基线回归断言（参数已被覆盖，基线期望值不适用，避免误报失败）
 python main.py --csv data/your_quarterly_data.csv
 
 # 跳过回归断言（只想看数字）
 python main.py --no-assert
 
-# 单独跑回归测试（33 项断言）
-python tests/test_reproduce.py
-
-# 单独跑观测层测试（CSV 读取/校验/diff/覆盖）
-python tests/test_ingest.py
+# 单独跑测试
+python tests/test_reproduce.py   # 33 项 report 口径回归
+python tests/test_ingest.py      # 36 项观测层
+python tests/test_strict.py      # 71 项 strict 口径（9 项修正 + 恒等式）
 ```
 
 CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部测试与喂数冒烟。
@@ -147,6 +150,7 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 
 | Tag | 日期 | 要点 |
 |---|---|---|
+| `v1.2.0` | 2026-12-11 | 双轨口径：report 冻结 + strict 承载 9 项审查修正；净贡献现金口径 −$606.25（report −$90），差额 −$516.25 归因闭合；strict OSB $8,500→$2,833 |
 | `v1.1.3` | 2026-12-11 | 新增 DD 免订阅最伤路径专项情景与差额归因（−$90 → −$450，缺口 = 少收的 $360 订阅费） |
 | `v1.1.2` | 2026-12-11 | 合并情景扩展（资格/NY/敏感性）与数据契约修复（喂数不误报、去硬编码、模板对齐） |
 | `v1.1.1` | 2026-12-11 | v1.1.0 之上修复喂数误报、显示硬编码、数据契约与测试覆盖 |
@@ -159,20 +163,35 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 
 ## 局限与扩展方向
 
-### 当前版本局限（v1.1.2）
+### 双轨口径（v1.2.0 核心）
+
+| | report 口径 | strict 口径 |
+|---|---|---|
+| 参数 | `config/baseline_params.json` | `config/strict_params.json` |
+| 计算 | `src/engine.py`（冻结） | `src/strict_engine.py` |
+| 用途 | 复现报告 v1.2，历史断言全绿 | 9 项审查修正的保守测算 |
+| 净贡献 | −$90（含 eco） | **−$606.25**（现金口径，不含 eco） |
+| OSB | $8,500（3年LTV÷1年利差） | **$2,833**（分子分母同为 3 年） |
+| 隔离性 | 互不覆盖，并列输出 | 参数均为 assumed 示意值 |
+
+**strict 口径的 9 项修正**：① NFC 拆资产负债表（利息支出/可投资比例/资产收益/银行分成/流动性/准备金/期限错配/存款保险）；② IC 分层（比例费+固定费−退款−拒付−分成，Durbin 受限/豁免双口径）；③ 返现分项（合格消费×名义×领取×类别，含年度上限）；④ 订阅增量归因（总 $360 vs X Money 增量 $126）；⑤ eco 三口径（直接现金/间接生态/综合战略）；⑥ Optimal 分母补 N 年；⑦ NQ 四象限名实对齐；⑧ 观测取值域校验 + `_coerce_strict`；⑨ provenance 来源边界。
+
+`strict − report = −$516.25`，可精确归因到五项：NFC 低估 −$75.75、IC 高估 −$22、返现低估 −$84.50、订阅非增量 −$234、eco 剔出 −$100。CLI 第 8b 节 / HTML 第 7b 节展示。
+
+### 当前版本局限
+- strict 口径参数均为示意值，填入真实经营数据前只能作敏感性对照
 - 单用户模型，未建模用户分层（cashback 重度套利 vs. 普通用户混合）
 - 订阅收入使用单一基准值，未完整区分 Premium / Super / Ultra 多档
 - 地理差异仅标记 NY 零利率，未完整建模各州边际成本差异
-- 时间维度以年度为口径；`--csv` 时输出各观测点的关键指标时间序列（CLI 文本形态，趋势图待下版）
-- 分层 APY 与资格/NY 情景已内置（Q/NQ、US_QUAL/NY/NY_NQ、CB_*/SUB_*），但资格判定仍需外部数据喂入（`is_qualified` / `is_ny_resident`）
+- 时间维度以年度为口径；`--csv` 输出各观测点的时间序列（CLI 文本形态，趋势图待下版）
 
-### 内置情景组（v1.1.3）
+### 内置情景组（v1.2.0）
 - `BUILTIN_SCENARIOS`：A/B/C/D 四情景（历史基准，保留兼容）
-- `QUALIFICATION_SCENARIOS`：Q（合格 6% 分层）/ NQ（非合格 4% 基础）/ NQ-低订阅（无 Premium）/ **DD_FREE_6（工资直存达标 6% + 零订阅 · 最伤路径）**
+- `QUALIFICATION_SCENARIOS`（四象限名实对齐）：Q（合格+订阅 6%）/ DD_FREE_6（合格+免订阅 · 最伤路径）/ NQ（非合格+订阅 4%）/ NQ_LOW_SUB（非合格+免订阅）
 - `GEO_SCENARIOS`：US-合格 / NY（0% 利率）/ NY-非合格
 - `SENSITIVITY_SCENARIOS`：CB 高/基准/低（3%/2%/1%）、Sub $395/$360/$0
-- **最伤路径归因**：`scenarios.dd_free_breakdown(flat)` 精确拆解免订阅 vs 订阅基准的缺口——订阅基准净贡献 −$90、DD 免订阅 −$450，差额 −$360 正好等于少收的订阅费，利息/返现/运营成本一分未减。CLI 第 4b-2 节展示。
-- CLI 中显示为第 4b/4b-2/4c/4d 节；编程接口 `scenarios.run_all_extended(flat)`
+- **最伤路径归因**：`scenarios.dd_free_breakdown(flat)` 拆解免订阅缺口 −$360；**严格口径归因**：`strict_engine.dual_view(flat, strict)` 输出双轨对照与五项差额归因
+- CLI 中显示为第 4b/4b-2/4c/4d/8b 节；编程接口 `scenarios.run_all_extended(flat)` / `strict_engine.dual_view()`
 
 ### 推荐下个版本加入
 1. **用户异质性** — 按 `cashback_claim_rate` 把用户分三档（0%/50%/95%）
@@ -182,7 +201,9 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 
 ---
 
-## 来源标注（v1.1.2 更新）
+## 来源标注（v1.2.0 更新）
+
+逐字段的来源边界（公开披露 / 公开推导 / 示意假设）见 **`data/PROVENANCE.md`**；观测模板新增 `provenance` 列标注每行推导路径。示意值覆盖后仍是示意值，不因进入 CSV 而成为观测事实。
 
 - 分层 APY（前 $150k 6% / 超出 4%）、资格条件、NY 零利率：X Money 官方利率页（2026-12-01 生效）
 - Cross River Bank + FDIC / Cash Sweep：官方与第三方验证（2026-12）

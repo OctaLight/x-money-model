@@ -18,11 +18,14 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Regression tests (23 assertions)
+      - name: Regression tests (report caliber)
         run: python tests/test_reproduce.py
 
       - name: Ingest layer tests
         run: python tests/test_ingest.py
+
+      - name: Strict caliber tests (9 audit fixes)
+        run: python tests/test_strict.py
 
       - name: Run model with assertions
         run: python main.py

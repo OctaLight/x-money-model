@@ -1,0 +1,119 @@
+{
+  "meta": {
+    "model_name": "X Money Strict Caliber Parameters",
+    "version": "1.0.0",
+    "purpose": "严格口径参数集：承载 2026-12-11 审查提出的 9 项修正。与 baseline_params.json（report 口径）完全隔离，互不覆盖。",
+    "disclaimer": "所有字段均为 assumed 示意值，用于演示结构化的保守建模方法，不代表 X Money 实际经营数据。填入真实数据前，strict 输出只能作为敏感性对照，不可作为结论。",
+    "paired_with": "config/baseline_params.json"
+  },
+  "funding_balance_sheet": {
+    "investable_ratio": {
+      "value": 0.90, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：扣除闲置准备金后真正可投资的存款比例",
+      "note": "修正问题1：report 口径隐含 100% 存款均可投资，此参数显式化可投资比例。"
+    },
+    "asset_yield": {
+      "value": 0.045, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：资产端实际收益率（假设略高于 funding_yield 的市场锚）",
+      "note": "修正问题1：区分『资金成本基准率 funding_yield』与『资产端实际收益率 asset_yield』。"
+    },
+    "bank_revenue_share": {
+      "value": 0.15, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：BaaS 合作银行在资产端收益中的分成比例",
+      "note": "修正问题1：report 口径未计入银行分成。"
+    },
+    "liquidity_cost_bps": {
+      "value": 0.001, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：流动性成本，按余额计提",
+      "note": "修正问题1：额外流动性成本，report 口径未计入。"
+    },
+    "maturity_mismatch_bps": {
+      "value": 0.0005, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：期限错配成本，按余额计提",
+      "note": "修正问题1：活期存款 vs 中长期资产的期限错配，report 口径未计入。"
+    },
+    "deposit_insurance_bps": {
+      "value": 0.0005, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：存款保险及相关合规费用，按余额计提",
+      "note": "修正问题1：存款保险费用，report 口径未计入。"
+    }
+  },
+  "interchange": {
+    "regulated_rate": {
+      "value": 0.005, "unit": "rate", "status": "assumed", "confidence": "medium",
+      "source": "Durbin 受限档比例费率",
+      "note": "修正问题2：与固定费、退款率、分成并列，而非单一综合费率。"
+    },
+    "exempt_rate": {
+      "value": 0.008, "unit": "rate", "status": "assumed", "confidence": "medium",
+      "source": "Durbin 豁免档比例费率（Visa 0.80%）",
+      "note": "修正问题2：豁免档比例部分，固定费另计。"
+    },
+    "fixed_fee_per_txn": {
+      "value": 0.15, "unit": "usd_per_txn", "status": "assumed", "confidence": "medium",
+      "source": "Visa 每笔固定费 $0.15",
+      "note": "修正问题2：report 口径的 1.1% 已含固定费换算，strict 拆开计算。"
+    },
+    "refund_rate": {
+      "value": 0.02, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：退款率",
+      "note": "修正问题2：退款冲减 interchange 收入。"
+    },
+    "chargeback_rate": {
+      "value": 0.005, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：拒付率",
+      "note": "修正问题2：拒付冲减 interchange 收入。"
+    },
+    "partner_share": {
+      "value": 0.50, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：发卡行/项目合作方的收入分成比例",
+      "note": "修正问题2：0.5% / 1.1% 是交易费率，不是到账收入；须扣分成。"
+    },
+    "durbin_exempt": {
+      "value": false, "unit": "bool", "status": "assumed", "confidence": "none",
+      "source": "示意：默认受限档；发行行资产 <$10B 时置 true",
+      "note": "修正问题2：Durbin 适用条件取决于发行行资产规模等监管规则，非合作银行名称。"
+    }
+  },
+  "cashback": {
+    "eligible_ratio": {
+      "value": 0.85, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：符合返现条件的消费占比（MCC 白名单内）",
+      "note": "修正问题3：report 的 2% effective 是黑箱，strict 从名义费率逐层推导。"
+    },
+    "claim_rate": {
+      "value": 0.95, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：实际领取返现的比例",
+      "note": "修正问题3：未领取的返现不构成成本。"
+    },
+    "category_multiplier": {
+      "value": 1.0, "unit": "ratio", "status": "assumed", "confidence": "none",
+      "source": "示意：消费类别相对名义最高档的平均费率系数",
+      "note": "修正问题3：不同 MCC 返现率不同，1.0 表示按 nominal 计算。"
+    },
+    "annual_cap": {
+      "value": 600, "unit": "usd_per_year", "status": "assumed", "confidence": "none",
+      "source": "示意：单人年度返现上限",
+      "note": "修正问题3：超过上限的返现不再计提；同时留出促销预算接口。"
+    }
+  },
+  "attribution": {
+    "incremental_subscription_ratio": {
+      "value": 0.35, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：订阅收入中真正由 X Money 带来的增量占比",
+      "note": "修正问题4：总订阅 $360 ≠ X Money 增量订阅；其余应归因于社交平台本身。"
+    },
+    "eco_attributable_ratio": {
+      "value": 0.50, "unit": "rate", "status": "assumed", "confidence": "none",
+      "source": "示意：生态价值中可归因于 X Money 的比例",
+      "note": "修正问题5：间接生态价值须单独列示，不得与现金收入混算。"
+    }
+  },
+  "period": {
+    "use_n_year_denominator": {
+      "value": true, "unit": "bool", "status": "assumed", "confidence": "high",
+      "source": "审查修正：N 年累计 LTV 必须对齐 N 年累计补贴成本",
+      "note": "修正代码问题1：Optimal Subsidized Balance 分母补上 ltv_horizon_years。"
+    }
+  }
+}

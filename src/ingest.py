@@ -53,6 +53,62 @@ def validate_observations(rows: list) -> list:
     return issues
 
 
+def _to_float(raw):
+    """把观测值转成 float，失败返回 None。"""
+    if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+        return None
+    try:
+        return float(str(raw).replace("%", "").replace("$", "").replace(",", "").strip())
+    except ValueError:
+        return None
+
+
+def validate_values(rows: list) -> list:
+    """v1.2.0 修正代码问题3：数值范围 / 布尔合法 / 消费-笔数一致性校验。
+
+    与 validate_observations 分开：后者只查结构，本函数查取值域。
+    返回问题列表，空列表表示通过。所有校验仅针对实际出现的列。
+    """
+    from . import params as P
+
+    issues = []
+    for i, row in enumerate(rows, start=1):
+        for col, (lo, hi, desc) in P.OBSERVATION_BOUNDS.items():
+            if col not in row:
+                continue
+            raw = row.get(col)
+            if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+                continue
+            val = _to_float(raw)
+            if val is None:
+                issues.append("第 %d 行 %s=%r 非数值" % (i, col, raw))
+                continue
+            if "%" in str(raw) and hi is not None:
+                val = val / 100.0
+            if lo is not None and val < lo:
+                issues.append("第 %d 行 %s=%s 越界（%s）" % (i, col, raw, desc))
+            if hi is not None and val > hi:
+                issues.append("第 %d 行 %s=%s 越界（%s）" % (i, col, raw, desc))
+
+        # 布尔字段合法值（拒绝 maybe/空串之类被宽松版静默转 False）
+        for col in P.BOOL_FIELDS:
+            if col in row and row.get(col) not in (None, "") and not P.is_valid_bool(row[col]):
+                issues.append("第 %d 行 %s=%r 非合法布尔值" % (i, col, row[col]))
+
+        # 年消费与笔数一致性：avg_ticket × annual_txn_count ≈ annual_spend（容差 20%）
+        spend = _to_float(row.get("annual_spend"))
+        ticket = _to_float(row.get("avg_ticket"))
+        txns = _to_float(row.get("annual_txn_count"))
+        if None not in (spend, ticket, txns) and ticket > 0 and txns > 0:
+            implied = ticket * txns
+            if spend > 0 and abs(implied - spend) / spend > 0.20:
+                issues.append(
+                    "第 %d 行消费与笔数不自洽：annual_spend=%s，但 avg_ticket×annual_txn_count=%.0f（偏差>20%%）"
+                    % (i, row.get("annual_spend"), implied)
+                )
+    return issues
+
+
 def latest(rows: list):
     """取最新一条观测。"""
     return rows[-1] if rows else None

@@ -21,6 +21,7 @@ from src import params as P
 from src import engine as E
 from src import scenarios as S
 from src import ingest as I
+from src import strict_engine as SE
 
 
 def hr(t: str) -> None:
@@ -62,11 +63,19 @@ def main() -> int:
                 print("\n[CSV WARN]")
                 for i in val_issues:
                     print("  -", i)
+            # v1.2.0 代码问题3：取值域 / 布尔 / 消费-笔数一致性校验
+            range_issues = I.validate_values(rows)
+            if range_issues:
+                print("\n[CSV VALUE WARN] 取值域校验未通过，脏数据可能已进入计算：")
+                for i in range_issues:
+                    print("  -", i)
+            else:
+                print("\n[CSV VALUE OK] 取值域 / 布尔 / 消费-笔数一致性校验通过")
             base_flat = dict(flat)          # 未覆盖基线：时间序列的起点
             latest = I.latest(rows)
-            # 应用 override：跳过元字段
+            # 应用 override：跳过元字段（含 v1.2.0 新增的 provenance）
             overrides = {k: v for k, v in latest.items()
-                         if k not in ("as_of", "source", "confidence", "note")}
+                         if k not in ("as_of", "source", "confidence", "note", "provenance")}
             overrides["source"] = latest.get("source", "")
             unknown_cols = P.unknown_override_columns(overrides)
             if unknown_cols:
@@ -74,7 +83,10 @@ def main() -> int:
                       f"{', '.join(unknown_cols)}")
             updated, log = P.apply_overrides(cfg, overrides)
             flat = P.flatten(updated)
-            print(f"\n[OBS] 已应用 {latest.get('as_of')} 观测 (source={latest.get('source')})")
+            print(f"\n[OBS] 已应用 {latest.get('as_of')} 观测 (source={latest.get('source')}, "
+                  f"provenance={latest.get('provenance', 'unspecified')})")
+            if latest.get("provenance"):
+                print("      注：示意值覆盖后仍是示意值，不因进入 CSV 而成为观测事实（见 data/PROVENANCE.md）")
             if log:
                 print(f"      覆盖 {len(log)} 项:")
                 for e in log:
@@ -229,6 +241,36 @@ def main() -> int:
     else:
         print("  ✓ 当前基线下无警示")
 
+    # ---------- 8b. 双轨口径对照（v1.2.0 审查修正）----------
+    hr("8b. 双轨口径对照 · report（冻结） vs strict（9 项修正）")
+    strict_cfg = SE.load_strict(str(ROOT))
+    strict_flat = SE.flatten_strict(strict_cfg)
+    dv = SE.dual_view(flat, strict_flat)
+    sr = dv["strict"]
+    print("  说明：strict 参数均为 assumed 示意值，仅作结构化保守建模对照，非实际经营数据")
+    print(f"  {'指标':<26}{'report':>14}{'strict':>14}{'差额':>14}")
+    print(f"  {'净贡献(现金口径)':<26}{fmt_m(dv['headline']['net_contribution_report']):>14}"
+          f"{fmt_m(dv['headline']['net_contribution_strict']):>14}"
+          f"{fmt_m(dv['headline']['delta']):>14}")
+    print(f"  {'Optimal Subsidized Bal':<26}{fmt_m(dv['headline']['osb_report']):>14}"
+          f"{fmt_m(dv['headline']['osb_strict']):>14}{'期间对齐':>14}")
+    print("  ── strict 净贡献 vs report 的差额归因（合计须等于总差额）──")
+    for k, v in sr["gap_items"].items():
+        print(f"    {k:<32}{fmt_m(v):>12}")
+    print(f"    {'合计':<32}{fmt_m(sr['gap_total']):>12}")
+    print("  ── 三口径价值分列（修正问题5）──")
+    print(f"    直接现金贡献        {fmt_m(sr['value']['direct_cash_contribution']):>12}  ← 现金口径净贡献，不含 eco")
+    print(f"    间接生态价值        {fmt_m(sr['value']['indirect_eco_value']):>12}  ← 可归因部分，不可当现金")
+    print(f"    综合战略价值        {fmt_m(sr['value']['strategic_value']):>12}  ← 现金 + 可归因生态")
+    print("  ── NFC 资产负债表拆分（修正问题1）──")
+    nf = sr["nfc"]
+    print(f"    客户利息支出 {fmt_m(nf['interest_paid']):>10}  可投资 ${nf['investable_balance']:,.0f} "
+          f"({nf['investable_ratio']:.0%})  资产收益 {fmt_m(nf['asset_return']):>10}")
+    print(f"    银行分成 {fmt_m(nf['bank_share']):>10}  流动性 {fmt_m(nf['liquidity_cost']):>8}  "
+          f"错配 {fmt_m(nf['maturity_mismatch_cost']):>8}  保险 {fmt_m(nf['deposit_insurance_cost']):>8}")
+    print(f"    → strict NFC {fmt_m(nf['nfc_strict']):>10} vs report {fmt_m(nf['nfc_report']):>10} "
+          f"(低估 {fmt_m(nf['delta']):>10})")
+
     # ---------- 9. 回归断言 ----------
     hr("9. 回归校验 (与 v1.1.3 基线期望值对比)")
     if args.no_assert:
@@ -281,7 +323,7 @@ def main() -> int:
     if fails:
         print(f"\n  ✗ {len(fails)} 项断言失败: {fails}")
         return 1
-    print(f"\n  ✓ 全部 {n_checks} 项期望值命中。模型已对齐 v1.1.3（2026-12 产品规则 + 情景扩展 + 契约修复 + DD免订阅专项）。")
+    print(f"\n  ✓ 全部 {n_checks} 项期望值命中。report 口径已对齐 v1.2.0（冻结不变）；strict 口径承载 9 项审查修正，见第 8b 节。")
     return 0
 
 

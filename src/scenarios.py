@@ -51,45 +51,52 @@ BUILTIN_SCENARIOS = {
 }
 
 # v1.1.0 新增：合格 vs 非合格（2026-12 规则）
+# v1.2.0 修正代码问题2：四象限显式化，每个情景的名/描述/overrides 三者一致。
+#   资格(qualified) × 订阅(subscription) = 四种用户，缺一不可：
+#     Q        合格 + 订阅      (6% 分层, $360 订阅)
+#     DD_FREE_6 合格 + 免订阅   (6% 分层, $0, 靠 qualifying DD)
+#     NQ       非合格 + 订阅    (4% 基础, $360 订阅)  <- v1.1.3 此处名实不符，已修正
+#     NQ_LOW_SUB 非合格 + 免订阅 (4% 基础, $0)
 QUALIFICATION_SCENARIOS = {
     "Q": {
-        "label": "Q（合格用户 · 6% 分层）★",
+        "label": "Q（合格 + 订阅 · 6% 分层）★",
         "overrides": {
             "behavior.is_qualified": True,
             "behavior.is_ny_resident": False,
+            "product.premium_annual_fee": 360,
             "product.cashback_effective": 0.02,
         },
-        "note": "订阅或 $1k+ qualifying DD；前 $150k @6%，超出 @4%",
+        "note": "象限①：付订阅或达标 DD 拿 6%，且付 $360 订阅费；前 $150k @6% 超出 @4%",
+    },
+    "DD_FREE_6": {
+        "label": "DD-免订阅（合格 + 免订阅 · 6%）",
+        "overrides": {
+            "behavior.is_qualified": True,
+            "behavior.is_ny_resident": False,
+            "product.premium_annual_fee": 0,
+            "product.cashback_effective": 0.02,
+        },
+        "note": "象限②：靠 $1k+ qualifying DD 拿 6% 但不付订阅 → 最伤路径，平台少 $360 收入、成本照付",
     },
     "NQ": {
-        "label": "NQ（非合格用户 · 4% 基础）",
+        "label": "NQ（非合格 + 订阅 · 4% 基础）",
         "overrides": {
             "behavior.is_qualified": False,
             "behavior.is_ny_resident": False,
+            "product.premium_annual_fee": 360,
             "product.cashback_effective": 0.02,
-            # 非合格用户通常无 Premium 订阅收入，或仅有较低档；此处保守保留订阅但可覆盖
         },
-        "note": "无订阅且无合格入账 → 整笔余额 4%。可通过 DD 提升到 6%。",
+        "note": "象限③：无合格入账 → 整笔余额 4%，但仍付 $360 订阅费（v1.1.3 曾误标为『无订阅』）",
     },
     "NQ_LOW_SUB": {
-        "label": "NQ-低订阅（非合格 + 无 Premium）",
+        "label": "NQ-免订阅（非合格 + 免订阅 · 4%）",
         "overrides": {
             "behavior.is_qualified": False,
             "behavior.is_ny_resident": False,
             "product.premium_annual_fee": 0,
             "product.cashback_effective": 0.015,
         },
-        "note": "更接近真实非订阅用户：无年费收入、更低有效返现",
-    },
-    "DD_FREE_6": {
-        "label": "DD-免订阅（工资直存达标 6%）",
-        "overrides": {
-            "behavior.is_qualified": True,
-            "behavior.is_ny_resident": False,
-            "product.premium_annual_fee": 0,
-            "product.cashback_effective": 0.02,
-        },
-        "note": "最伤路径：$1k+ qualifying DD 拿到 6%，但不付订阅费 → 平台少 $360 收入、成本照付",
+        "note": "象限④：既无合格入账也无订阅 → 4% 基础、$0 年费、更低有效返现 1.5%",
     },
 }
 
