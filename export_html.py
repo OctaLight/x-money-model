@@ -171,6 +171,34 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
                     f'<td class="{cls}">{fmt_money(sr["net_contribution"])}</td></tr>')
     body.append('</tbody></table>')
 
+    # 最伤路径：DD 免订阅拿 6%
+    dd = S.dd_free_breakdown(flat)
+    dbase, dfree, ddelta = dd["baseline"], dd["dd_free"], dd["delta"]
+    body.append('<h2>3b · 最伤路径：工资直存拿 6% 但零订阅</h2>')
+    body.append('<div class="formula">同样是合格用户（6% 分层、返现 2%、成本相同），'
+                '唯一差别是订阅费：订阅 $360 vs DD 免订阅 $0。</div>')
+    body.append('<table><thead><tr><th>路径</th><th>订阅收入</th><th>净金融成本</th>'
+                '<th>返现成本</th><th>净贡献</th></tr></thead><tbody>')
+    body.append(f'<tr><td>订阅基准（合格 6%）</td>'
+                f'<td>{fmt_money(dbase["subscription"])}</td>'
+                f'<td>{fmt_money(dbase["net_financial_cost"])}</td>'
+                f'<td>{fmt_money(dbase["cashback_cost"])}</td>'
+                f'<td class="neg">{fmt_money(dbase["net_contribution"])}</td></tr>')
+    body.append(f'<tr><td>DD 免订阅（合格 6%）</td>'
+                f'<td>{fmt_money(dfree["subscription"])}</td>'
+                f'<td>{fmt_money(dfree["net_financial_cost"])}</td>'
+                f'<td>{fmt_money(dfree["cashback_cost"])}</td>'
+                f'<td class="neg">{fmt_money(dfree["net_contribution"])}</td></tr>')
+    body.append(f'<tr><td><b>差额（免订阅 − 订阅）</b></td>'
+                f'<td class="neg">{fmt_money(ddelta["subscription"])}</td>'
+                f'<td>{fmt_money(ddelta["net_financial_cost"])}</td>'
+                f'<td>{fmt_money(ddelta["cashback_cost"])}</td>'
+                f'<td class="neg"><b>{fmt_money(ddelta["net_contribution"])}</b></td></tr>')
+    body.append('</tbody></table>')
+    body.append(f'<div class="footnote">净贡献差额 {fmt_money(ddelta["net_contribution"])} '
+                f'精确等于少收的 {fmt_money(dd["subscription_lost"])} 订阅费；'
+                '利息、返现、运营成本一分未减。这是单位经济最脆弱的路径。</div>')
+
     # 敏感性矩阵
     body.append('<h2>4 · Yield × Cashback 二维敏感性（公司级 BE）</h2>')
     body.append('<table><thead><tr><th>Yield ↓ \\ CB →</th>')

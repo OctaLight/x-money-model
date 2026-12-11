@@ -81,6 +81,16 @@ QUALIFICATION_SCENARIOS = {
         },
         "note": "更接近真实非订阅用户：无年费收入、更低有效返现",
     },
+    "DD_FREE_6": {
+        "label": "DD-免订阅（工资直存达标 6%）",
+        "overrides": {
+            "behavior.is_qualified": True,
+            "behavior.is_ny_resident": False,
+            "product.premium_annual_fee": 0,
+            "product.cashback_effective": 0.02,
+        },
+        "note": "最伤路径：$1k+ qualifying DD 拿到 6%，但不付订阅费 → 平台少 $360 收入、成本照付",
+    },
 }
 
 # v1.1.0 新增：地理 / NY 零利率
@@ -235,6 +245,39 @@ def run_geo_scenarios(flat: dict) -> list:
 def run_sensitivity_scenarios(flat: dict) -> list:
     """返现与订阅假设快速切换。"""
     return run_scenarios(flat, SENSITIVITY_SCENARIOS)
+
+
+def dd_free_breakdown(flat: dict) -> dict:
+    """DD 免订阅 vs 订阅基准的差额归因 —— 量化「最伤路径」。
+
+    两条路径唯一差异是订阅费（$360 → $0），资格同为合格（6%）、
+    返现同为 2%、成本完全相同。因此净贡献差额应精确等于 −订阅费。
+    返回订阅基准、免订阅路径的结果，以及逐项差额，便于定位亏损来源。
+    """
+    sub = dict(flat)
+    sub.update({
+        "behavior.is_qualified": True,
+        "behavior.is_ny_resident": False,
+        "product.cashback_effective": 0.02,
+    })
+    free = dict(sub)
+    free["product.premium_annual_fee"] = 0
+
+    a = compute_point(sub)
+    b = compute_point(free)
+    keys = (
+        "subscription", "net_financial_cost", "interchange_revenue",
+        "cashback_cost", "ops_cost", "risk_cost", "eco_value",
+        "net_contribution",
+    )
+    delta = {k: b[k] - a[k] for k in keys}
+    return {
+        "baseline": a,
+        "dd_free": b,
+        "delta": delta,
+        "subscription_lost": sub["product.premium_annual_fee"],
+        "net_gap": delta["net_contribution"],
+    }
 
 
 def run_all_extended(flat: dict) -> dict:

@@ -144,8 +144,31 @@ def test_arbitrage_ladder() -> None:
         chk(f"套利 ${bal:,} 用户年净 {expected:+}", a["net_contribution"], expected, 5)
 
 
+def test_dd_free_path() -> None:
+    print("\n[TEST 8] DD 免订阅最伤路径 (工资直存达标 6% + 零订阅)")
+    cfg = json.loads((ROOT / "config/baseline_params.json").read_text(encoding="utf-8"))
+    flat = P.flatten(cfg)
+
+    # 专用情景已注册
+    keys = {s["key"] for s in S.run_qualification_scenarios(flat)}
+    chk("资格情景含 DD_FREE_6", int("DD_FREE_6" in keys), 1, 0)
+
+    dd = S.dd_free_breakdown(flat)
+    # 订阅基准 -90，DD 免订阅 -450
+    chk("订阅基准净贡献 = -90", dd["baseline"]["net_contribution"], -90, 2)
+    chk("DD免订阅净贡献 = -450", dd["dd_free"]["net_contribution"], -450, 2)
+    # 缺口精确等于订阅费：−450 − (−90) = −360 = −订阅费
+    chk("净贡献缺口 = -360 (= 少收订阅费)", dd["net_gap"], -360, 2)
+    chk("订阅损失 = 基准订阅费 $360", dd["net_gap"], -dd["subscription_lost"], 2)
+    # 两条路径资格相同 → 有效 APY 一致（6%），成本项不受订阅影响
+    chk("两路径有效 APY 一致", dd["dd_free"]["user_apy"], dd["baseline"]["user_apy"], 1e-9)
+    chk("利息成本未变", dd["delta"]["net_financial_cost"], 0, 1e-6)
+    chk("返现成本未变", dd["delta"]["cashback_cost"], 0, 1e-6)
+    chk("订阅项差额 = −$360", dd["delta"]["subscription"], -360, 2)
+
+
 def test_health_checks() -> None:
-    print("\n[TEST 8] 模型健康度自检")
+    print("\n[TEST 9] 模型健康度自检")
     cfg = json.loads((ROOT / "config/baseline_params.json").read_text(encoding="utf-8"))
     flat = P.flatten(cfg)
     r = E.compute_point(flat)
@@ -165,6 +188,7 @@ def main() -> int:
         test_optimal_subsidized_balance,
         test_user_coverage_points,
         test_arbitrage_ladder,
+        test_dd_free_path,
         test_health_checks,
     ]
     for t in tests:

@@ -1,7 +1,7 @@
 # X Money 数据分析模型
 
 > 基于《X Money 战略与商业模式分析 v1.2》构建的**可复算、可持续喂数**的四层模型。  
-> **当前版本 1.1.2**（2026-12-11）：在 v1.1.0（2026-12 公开产品规则）之上，合并情景扩展（合格/非合格、NY 零利率、返现与订阅敏感性）与数据契约修复（喂数不误报、显示去硬编码、模板对齐）。
+> **当前版本 1.1.3**（2026-12-11）：在 v1.1.2 之上新增「DD 免订阅最伤路径」专项情景与差额归因——工资直存达标 6% 但不付订阅费，净贡献从 −$90 恶化到 −$450，缺口 −$360 精确等于少收的订阅费。
 
 ---
 
@@ -39,7 +39,7 @@ x-money-model/
 ├── output/
 │   └── model_report.html              # export_html.py 的输出（每次重跑覆盖）
 └── tests/
-    ├── test_reproduce.py              # 24 项回归断言
+    ├── test_reproduce.py              # 33 项回归断言
     └── test_ingest.py                 # 观测层测试：CSV 读取/校验/diff/覆盖集成
 ```
 
@@ -58,7 +58,7 @@ python main.py --csv data/your_quarterly_data.csv
 # 跳过回归断言（只想看数字）
 python main.py --no-assert
 
-# 单独跑回归测试（24 项断言）
+# 单独跑回归测试（33 项断言）
 python tests/test_reproduce.py
 
 # 单独跑观测层测试（CSV 读取/校验/diff/覆盖）
@@ -147,6 +147,7 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 
 | Tag | 日期 | 要点 |
 |---|---|---|
+| `v1.1.3` | 2026-12-11 | 新增 DD 免订阅最伤路径专项情景与差额归因（−$90 → −$450，缺口 = 少收的 $360 订阅费） |
 | `v1.1.2` | 2026-12-11 | 合并情景扩展（资格/NY/敏感性）与数据契约修复（喂数不误报、去硬编码、模板对齐） |
 | `v1.1.1` | 2026-12-11 | v1.1.0 之上修复喂数误报、显示硬编码、数据契约与测试覆盖 |
 | `v1.1.0` | 2026-12-11 | 2026-12 产品规则：分层 APY、资格条件、地理例外、NY 零利率 |
@@ -165,12 +166,13 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 - 时间维度以年度为口径；`--csv` 时输出各观测点的关键指标时间序列（CLI 文本形态，趋势图待下版）
 - 分层 APY 与资格/NY 情景已内置（Q/NQ、US_QUAL/NY/NY_NQ、CB_*/SUB_*），但资格判定仍需外部数据喂入（`is_qualified` / `is_ny_resident`）
 
-### 内置情景组（v1.1.2）
+### 内置情景组（v1.1.3）
 - `BUILTIN_SCENARIOS`：A/B/C/D 四情景（历史基准，保留兼容）
-- `QUALIFICATION_SCENARIOS`：Q（合格 6% 分层）/ NQ（非合格 4% 基础）/ NQ-低订阅（无 Premium）
+- `QUALIFICATION_SCENARIOS`：Q（合格 6% 分层）/ NQ（非合格 4% 基础）/ NQ-低订阅（无 Premium）/ **DD_FREE_6（工资直存达标 6% + 零订阅 · 最伤路径）**
 - `GEO_SCENARIOS`：US-合格 / NY（0% 利率）/ NY-非合格
 - `SENSITIVITY_SCENARIOS`：CB 高/基准/低（3%/2%/1%）、Sub $395/$360/$0
-- CLI 中显示为第 4b/4c/4d 节；编程接口 `scenarios.run_all_extended(flat)`
+- **最伤路径归因**：`scenarios.dd_free_breakdown(flat)` 精确拆解免订阅 vs 订阅基准的缺口——订阅基准净贡献 −$90、DD 免订阅 −$450，差额 −$360 正好等于少收的订阅费，利息/返现/运营成本一分未减。CLI 第 4b-2 节展示。
+- CLI 中显示为第 4b/4b-2/4c/4d 节；编程接口 `scenarios.run_all_extended(flat)`
 
 ### 推荐下个版本加入
 1. **用户异质性** — 按 `cashback_claim_rate` 把用户分三档（0%/50%/95%）

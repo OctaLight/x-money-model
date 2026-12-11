@@ -97,9 +97,9 @@ def main() -> int:
                           f"{tr['net_financial_cost']:>+10,.0f}"
                           f"{tr['premium_coverage_point']:>10,.0f}{fmt_m(be):>12}")
 
-    # ---------- 1. 默认情景基线（v1.1.2 校准假设）----------
+    # ---------- 1. 默认情景基线（v1.1.3 校准假设）----------
     r = E.compute_point(flat)
-    hr("1. 单用户年度经济模型（基准情景 · v1.1.2）")
+    hr("1. 单用户年度经济模型（基准情景 · v1.1.3）")
     print(f"  用户 APY (有效) : {E.fmt_pct(r['user_apy'])}")
     print(f"  Funding Yield   : {E.fmt_pct(flat['funding.funding_yield'])}")
     print(f"  净息差          : {E.fmt_pct(r['net_spread'])}")
@@ -153,6 +153,21 @@ def main() -> int:
         sr = s["result"]
         print(f"  {s['label']:<28}{sr['user_apy']:>7.1%}{sr['net_financial_cost']:>+10,.0f}"
               f"{sr['net_contribution']:>+10,.0f}  {s['note'][:40]}")
+
+    # ---------- 4b-2. 最伤路径专项：DD 免订阅拿 6% ----------
+    hr("4b-2. 最伤路径专项 · 工资直存拿 6% 但零订阅")
+    dd = S.dd_free_breakdown(flat)
+    base, fre, dlt = dd["baseline"], dd["dd_free"], dd["delta"]
+    print(f"  订阅基准(合格 6%)      净贡献 ${base['net_contribution']:>+9,.0f}")
+    print(f"  DD免订阅(合格 6%)      净贡献 ${fre['net_contribution']:>+9,.0f}")
+    print(f"  ─────────────────────────────────────────")
+    print(f"  缺口归因（免订阅 − 订阅基准）:")
+    print(f"    订阅收入    ${dlt['subscription']:>+9,.0f}   ← 唯一变化的收入项")
+    print(f"    利息成本    ${dlt['net_financial_cost']:>+9,.0f}")
+    print(f"    返现成本    ${-dlt['cashback_cost']:>+9,.0f}")
+    print(f"    其他项合计  ${dlt['net_contribution']-dlt['subscription']:>+9,.0f}")
+    print(f"    净贡献差额  ${dlt['net_contribution']:>+9,.0f}  (= 少收的 ${dd['subscription_lost']:,.0f} 订阅费)")
+    print(f"  → 免订阅只砍掉收入，成本一分未减；这是单位经济最脆弱的路径")
 
     # ---------- 4c. 地理 / NY 零利率 ----------
     hr("4c. 地理情景 · NY 零利率")
@@ -215,7 +230,7 @@ def main() -> int:
         print("  ✓ 当前基线下无警示")
 
     # ---------- 9. 回归断言 ----------
-    hr("9. 回归校验 (与 v1.1.2 基线期望值对比)")
+    hr("9. 回归校验 (与 v1.1.3 基线期望值对比)")
     if args.no_assert:
         print("  [SKIP] --no-assert")
         return 0
@@ -266,7 +281,7 @@ def main() -> int:
     if fails:
         print(f"\n  ✗ {len(fails)} 项断言失败: {fails}")
         return 1
-    print(f"\n  ✓ 全部 {n_checks} 项期望值命中。模型已对齐 v1.1.2（2026-12 产品规则 + 情景扩展 + 契约修复）。")
+    print(f"\n  ✓ 全部 {n_checks} 项期望值命中。模型已对齐 v1.1.3（2026-12 产品规则 + 情景扩展 + 契约修复 + DD免订阅专项）。")
     return 0
 
 

@@ -1,16 +1,17 @@
 {
   "meta": {
     "model_name": "X Money Unit Economics Model",
-    "version": "1.1.2",
+    "version": "1.1.3",
     "calibrated_against": "X Money 公开条款 + 第三方验证 (2026-12-01 ~ 2026-12-10)",
     "previous_calibration": "X Money 支付体系对比分析 v1.2 (2026-09-05)",
-    "description": "基准参数集。除标注 status=public 的字段外，其余均为示意性假设，不代表 X Money 实际经营数据。v1.1.2 = v1.1.0 的 2026-12 产品规则（分层 APY / 资格 / 地理例外）+ 资格/NY/敏感性情景扩展 + 数据契约修复（喂数默认跳过基线断言、显示层去硬编码、观测模板对齐新基准）。",
+    "description": "基准参数集。除标注 status=public 的字段外，其余均为示意性假设，不代表 X Money 实际经营数据。v1.1.3 = v1.1.2 + DD 免订阅最伤路径专项情景（工资直存达标 6% + 零订阅，量化少收 $360 订阅费导致的净贡献从 −$90 恶化到 −$450）。",
     "conventions": {
       "rate_format": "小数，0.06 表示 6%",
       "period": "年度，除显式标注 _3y 为三年累计",
       "currency": "USD"
     },
     "changelog": [
+      "1.1.3 (2026-12-11): 新增最伤路径专用情景 DD_FREE_6（qualifying DD 拿 6% 但零订阅）与 dd_free_breakdown() 归因函数——订阅基准 −$90 vs DD 免订阅 −$450，差额 −$360 精确等于少收订阅费，利息/返现/运营成本不变；CLI 4b-2 节专项展示；回归断言 24→33。",
       "1.1.2 (2026-12-11): 合并两条 v1.1.1 修复线——保留情景扩展（合格/非合格、NY 零利率、返现与订阅敏感性；effective_apy 支持 is_qualified / is_ny_resident）并恢复契约修复（--csv 默认跳过基线断言、显示层去硬编码、观测模板对齐 v1.1.2 基准并纳入分层/资格列、+6 项数据契约断言）。",
       "1.1.1 (2026-12-11): 增加合格 vs 非合格、NY 零利率独立情景；effective_apy 支持 is_qualified / is_ny_resident；返现与订阅敏感性情景组。",
       "1.1.0 (2026-12-11): 引入分层 APY 结构（前 $150k 6% / 超出 4%）、资格条件、NY 零利率；更新来源与覆盖状态；cashback_effective 下调为更保守假设；funding 市场锚点更新。",
