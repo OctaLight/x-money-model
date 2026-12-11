@@ -265,6 +265,7 @@ def test_ic_network_cap_governance() -> None:
     chk("此时上限绑定", ic2b["reg_cap_binding"], True)
     # 法定豁免：政府项目卡强制豁免，即使资产规模大 + regime=regulated
     s3 = dict(strict); s3["interchange.statutory_exemption"] = "government_program"
+    s3["interchange.card_program"] = "government_payroll"  # v1.3.0：项目必须匹配法律依据
     s3["interchange.regime"] = "regulated"
     ic3 = SE.ic_breakdown(20000, flat, s3)
     chk("政府项目卡强制豁免", ic3["durbin_exempt"], True)
@@ -272,6 +273,7 @@ def test_ic_network_cap_governance() -> None:
     chk("豁免用发行行费率表", round(ic3["exempt_per_txn"], 4), 0.55, 1e-9)
     # 预付礼卡同样豁免
     s4 = dict(strict); s4["interchange.statutory_exemption"] = "prepaid_gift_card"
+    s4["interchange.card_program"] = "prepaid_gift"  # v1.3.0：特定预付礼卡，而非所有预付交易
     chk("预付礼卡强制豁免", SE.ic_breakdown(20000, flat, s4)["durbin_exempt"], True)
     # 交易类别被记录
     chk("交易类别字段", ic["txn_category"], "debit_general")
@@ -299,11 +301,77 @@ def test_cashback_five_stages() -> None:
     chk("封顶生效", SE.cb_breakdown(20000, flat, s3)["capped"], True)
 
 
+def test_ic_three_levels() -> None:
+    """v1.3.0：Issuer / Card-Program / Transaction 三层法规判断。"""
+    print("\n[TEST 14] P1：Interchange 三层法规模型（v1.3.0）")
+    flat, strict = base()
+    ic = SE.ic_breakdown(20000, flat, strict)
+    chk("三层字段齐全", all(k in ic for k in ("issuer_level", "program_level", "transaction_level")), True)
+    chk("Issuer Level：资产大于门槛", ic["issuer_level"]["covered_by_asset_size"], True)
+    chk("Program Level：默认无豁免", ic["program_level"]["statutory_exempt"], False)
+    chk("Transaction Level：默认 debit_general", ic["transaction_level"]["txn_category"], "debit_general")
+    # 第 3 层：交易类别真正参与网络费率计算
+    s2 = dict(strict); s2["interchange.txn_category"] = "debit_grocery"
+    ic2 = SE.ic_breakdown(20000, flat, s2)
+    chk("类别调整 = -0.045", ic2["transaction_level"]["network_rate_adjustment"], -0.045, 1e-9)
+    chk("实际网络费率 = 0.245-0.045", round(ic2["regulated_network_per_txn"], 4), 0.20, 1e-9)
+    chk("类别费率变化影响 IC", ic2["ic_strict"] < ic["ic_strict"], True)
+    # 第 2 层：交易类别本身不得触发豁免
+    s3 = dict(strict); s3["interchange.txn_category"] = "government"
+    chk("government 交易类别不触发豁免", SE.ic_breakdown(20000, flat, s3)["durbin_exempt"], False)
+    s4 = dict(strict); s4["interchange.statutory_exemption"] = "government_program"
+    chk("有法律依据但项目不匹配 → 不豁免",
+        SE.ic_breakdown(20000, flat, s4)["durbin_exempt"], False)
+    s5 = dict(s4); s5["interchange.card_program"] = "government_payroll"
+    chk("法律依据+项目匹配 → 豁免", SE.ic_breakdown(20000, flat, s5)["durbin_exempt"], True)
+    chk("程序匹配标记", SE.ic_breakdown(20000, flat, s5)["program_level"]["program_matched"], True)
+    # 第 3 层豁免档类别系数
+    s6 = dict(s5)
+    s6["interchange.exempt_category_multiplier"] = {"debit_general": 1.0, "debit_grocery": 0.5}
+    s6["interchange.txn_category"] = "debit_grocery"
+    ic6 = SE.ic_breakdown(20000, flat, s6)
+    chk("豁免档类别系数 = 0.5", ic6["transaction_level"]["exempt_category_multiplier"], 0.5, 1e-9)
+    chk("豁免档每笔减半", round(ic6["exempt_per_txn"], 4), round(0.55 * 0.5, 4), 1e-9)
+
+
+def test_cashback_ratio_liability() -> None:
+    """v1.3.0（P1）：比例约束 + 现金成本/权益负债分列。"""
+    print("\n[TEST 13] P1：Cashback 比例约束与负债核算分离（v1.3.0）")
+    flat, strict = base()
+    cb = SE.cb_breakdown(20000, flat, strict)
+    chk("Earned Liability = Earned", round(cb["earned_liability"], 2), 510, 0.01)
+    chk("Cash Redeemed = 现金成本", round(cb["cash_redeemed"], 2), 484.5, 0.01)
+    chk("Cash Cost = cashback_strict", cb["cash_cost"], cb["cashback_strict"], 1e-9)
+    chk("Expired Liability = Expired", round(cb["expired_liability"], 2), 25.5, 0.01)
+    chk("Reversed Amount = 0", round(cb["reversed_amount"], 2), 0, 0.01)
+    chk("Capped Amount = 0", round(cb["capped_amount"], 2), 0, 0.01)
+    chk("默认负债余额 = 0", round(cb["liability_balance"], 2), 0, 0.01)
+    chk("负债恒等式成立", cb["liability_identity_ok"], True)
+    # 冲回场景：负债余额应等于被冲回权益，现金成本下降
+    s2 = dict(strict); s2["cashback.reversal_ratio"] = 0.20
+    cb2 = SE.cb_breakdown(20000, flat, s2)
+    chk("Reversed Amount = 96.9", round(cb2["reversed_amount"], 2), 96.9, 0.01)
+    chk("冲回后负债余额 = 96.9", round(cb2["liability_balance"], 2), 96.9, 0.01)
+    chk("冲回后现金成本 = 387.6", round(cb2["cash_cost"], 2), 387.6, 0.01)
+    # 封顶场景：超额部分单列为 Capped Amount，不混入现金成本
+    s3 = dict(strict); s3["cashback.annual_cap"] = 300
+    cb3 = SE.cb_breakdown(20000, flat, s3)
+    chk("Capped Amount = 184.5", round(cb3["capped_amount"], 2), 184.5, 0.01)
+    chk("封顶现金成本 = 300", round(cb3["cash_cost"], 2), 300, 0.01)
+    chk("封顶后负债恒等式成立", cb3["liability_identity_ok"], True)
+    # 比例约束：>1 与 <1 都必须拒绝
+    s4 = dict(strict); s4["cashback.redemption_ratio"] = 0.90
+    chk("redemption+expired<1 被拒绝", _raises(lambda: SE.cb_breakdown(20000, flat, s4)), True)
+    s5 = dict(strict); s5["cashback.expired_ratio"] = 0.20
+    chk("redemption+expired>1 被拒绝", _raises(lambda: SE.cb_breakdown(20000, flat, s5)), True)
+
+
 def main() -> int:
     for t in (test_isolation, test_nfc_balance_sheet, test_ic_layers, test_cb_layers,
               test_attribution, test_osb_period, test_nq_quadrants,
               test_data_validation, test_gap_identity, test_standardized_comparison,
-              test_ic_network_cap_governance, test_cashback_five_stages):
+              test_ic_network_cap_governance, test_cashback_five_stages,
+              test_cashback_ratio_liability, test_ic_three_levels):
         t()
     print()
     print("=" * 70)

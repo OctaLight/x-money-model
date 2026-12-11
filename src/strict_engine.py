@@ -110,31 +110,44 @@ def ic_breakdown(spend: float, flat: dict, strict: dict) -> dict:
     regime = str(strict["interchange.regime"]).strip().lower()
     assets = strict["interchange.issuer_assets_billion_usd"]
     threshold = strict["interchange.durbin_exemption_threshold_billion_usd"]
-    # v1.2.3（P1-2）：法定豁免情形（政府项目卡 / 特定预付礼卡 / 小发行机构）
-    # 独立于资产规模判定——12 CFR 235.3(b) 的豁免不只取决于资产门槛。
+    # v1.3.0：Regulation II 三层判定，避免把法规简化成一个全局布尔值。
+    #   Level 1 Issuer       —— 发行机构合并资产 vs 覆盖门槛（covered issuer）
+    #   Level 2 Card/Program —— 法定豁免必须「法律依据 + 具体卡片/项目」匹配
+    #   Level 3 Transaction  —— 交易类别决定实际适用网络费率
     statutory = str(strict.get("interchange.statutory_exemption", "none")).strip().lower()
-    statutory_exempt = statutory in ("government_program", "prepaid_gift_card", "small_issuer")
+    card_program = str(strict.get("interchange.card_program", "general")).strip().lower()
     txn_category = str(strict.get("interchange.txn_category", "debit_general")).strip().lower()
-    # Durbin 判定由发行机构合并资产规模驱动（非合作银行名称）：
-    #   资产 > 门槛 → covered issuer（受限）；资产 ≤ 门槛 → 法定豁免。
-    #   显式 regime=exempt/regulated 作为情景开关可覆盖资产判定。
+
+    # Level 2：政府项目卡/特定预付礼卡/小发行机构豁免，不能按「政府类/预付类交易」一刀切。
+    eligible_programs = {
+        "government_program": ("government_payroll",),
+        "prepaid_gift_card": ("prepaid_gift",),
+        "small_issuer": ("small_issuer_program",),
+    }
+    program_matched = card_program in eligible_programs.get(statutory, ())
+    statutory_exempt = program_matched
+
+    # Level 1：资产规模判定；显式 regime 开关仅作情景覆盖，法定豁免优先。
     covered_by_size = assets > threshold
     if regime == "exempt":
         exempt = True
     elif regime == "regulated":
-        # P1-2：显式 regulated 仍不得覆盖法定豁免（法规强制优先于情景开关）
         exempt = statutory_exempt
     else:  # auto
         exempt = (not covered_by_size) or statutory_exempt
 
+    # Level 3：交易类别通过调整值参与实际网络费率；默认 debit_general 调整 0。
+    adjustments = strict.get("interchange.network_rate_category_adjustments", {}) or {}
+    category_adjustment = float(adjustments.get(txn_category, 0.0))
+
     # 交易笔数 / 客单价
-    txn_count = flat.get("payments.annual_txn_count") or 0
-    avg_ticket = flat.get("payments.avg_ticket") or 0
-    if not txn_count and avg_ticket:
+    # v1.3.0（P0）：删除「缺笔数默认生成 1 笔」的兜底——零消费必须零笔数、零 IC。
+    # 仅在笔数缺失但客单价可用时按消费额推导；两者皆缺时按零交易处理。
+    txn_count = float(flat.get("payments.annual_txn_count") or 0)
+    avg_ticket = float(flat.get("payments.avg_ticket") or 0)
+    if txn_count <= 0 and avg_ticket > 0 and spend > 0:
         txn_count = spend / avg_ticket
-    if not txn_count:
-        txn_count = 1.0
-    if not avg_ticket:
+    if avg_ticket <= 0 and txn_count > 0 and spend > 0:
         avg_ticket = spend / txn_count
 
     refund_rate = strict["interchange.refund_rate"]
@@ -152,7 +165,8 @@ def ic_breakdown(spend: float, flat: dict, strict: dict) -> dict:
         # v1.2.3（P1-1）：实际收入 = min(网络实际适用费率, 监管上限)。
         # 默认 network_interchange_per_txn=0.245=监管上限（$50 交易），故数值不变；
         # 填入更低的实际网络费率后自动取较小者，避免把上限当收入高估。
-        network_per_txn = strict.get("interchange.network_interchange_per_txn", cap_per_txn)
+        base_network = strict.get("interchange.network_interchange_per_txn", cap_per_txn)
+        network_per_txn = base_network + category_adjustment
         per_txn = min(network_per_txn, cap_per_txn)
         gross = txn_count * per_txn
         return per_txn, gross, cap_per_txn, network_per_txn
@@ -160,9 +174,11 @@ def ic_breakdown(spend: float, flat: dict, strict: dict) -> dict:
     def calc_exempt():
         rate = strict["interchange.exempt_rate"]
         fixed = strict["interchange.exempt_fixed_per_txn"]
-        per_txn = fixed + rate * avg_ticket
+        multipliers = strict.get("interchange.exempt_category_multiplier", {}) or {}
+        category_multiplier = float(multipliers.get(txn_category, 1.0))
+        per_txn = (fixed + rate * avg_ticket) * category_multiplier
         gross = txn_count * per_txn
-        return per_txn, gross
+        return per_txn, gross, category_multiplier
 
     def finish(per_txn, gross):
         # 退款：按被退交易对应 interchange 冲回（笔数占比 × 每笔 interchange）
@@ -187,7 +203,7 @@ def ic_breakdown(spend: float, flat: dict, strict: dict) -> dict:
         }
 
     reg_per_txn, reg_gross, reg_cap_per_txn, reg_network_per_txn = calc_regulated()
-    ex_per_txn, ex_gross = calc_exempt()
+    ex_per_txn, ex_gross, exempt_category_multiplier = calc_exempt()
     used = finish(ex_per_txn, ex_gross) if exempt else finish(reg_per_txn, reg_gross)
     other = finish(reg_per_txn, reg_gross) if exempt else finish(ex_per_txn, ex_gross)
 
@@ -201,9 +217,29 @@ def ic_breakdown(spend: float, flat: dict, strict: dict) -> dict:
         "txn_category": txn_category,
         "issuer_assets_billion_usd": assets,
         "exemption_threshold_billion_usd": threshold,
-        "regime_basis": "statutory_exemption>regime_override>asset_size",
+        # v1.3.0：三层法规判定明细
+        "issuer_level": {
+            "assets_billion_usd": assets,
+            "exemption_threshold_billion_usd": threshold,
+            "covered_by_asset_size": covered_by_size,
+            "regime": "exempt" if exempt else "regulated",
+        },
+        "program_level": {
+            "card_program": card_program,
+            "statutory_exemption": statutory,
+            "program_matched": program_matched,
+            "statutory_exempt": statutory_exempt,
+            "eligible_programs": {k: list(v) for k, v in eligible_programs.items()},
+        },
+        "transaction_level": {
+            "txn_category": txn_category,
+            "network_rate_adjustment": category_adjustment,
+            "exempt_category_multiplier": exempt_category_multiplier,
+        },
+        "regime_basis": "program_level>regime_override>issuer_asset_size",
         "txn_count": txn_count,
         "avg_ticket": avg_ticket,
+        "zero_transaction": txn_count <= 0,
         "regulated_per_txn": reg_per_txn,           # 实际入账 = min(网络, 上限)
         "regulated_cap_per_txn": reg_cap_per_txn,   # P1-1：监管上限
         "regulated_network_per_txn": reg_network_per_txn,  # P1-1：网络实际费率
@@ -244,6 +280,11 @@ def cb_breakdown(spend: float, flat: dict, strict: dict) -> dict:
     redemption = strict.get("cashback.redemption_ratio", claim)
     expired_ratio = strict.get("cashback.expired_ratio", 1.0 - redemption)
     reversal_ratio = strict.get("cashback.reversal_ratio", 0.0)
+    # v1.3.0（P1）：强制 redemption + expired = 1，避免出现未解释权益余额或重复计算
+    if abs(redemption + expired_ratio - 1.0) > 1e-9:
+        raise ValueError(
+            "Cashback 比例约束失败：redemption_ratio(%s) + expired_ratio(%s) 必须等于 1"
+            % (redemption, expired_ratio))
 
     eligible_spend = spend * eligible
     theoretical = eligible_spend * nominal * cat_mult
@@ -252,7 +293,12 @@ def cb_breakdown(spend: float, flat: dict, strict: dict) -> dict:
     expired = earned * expired_ratio
     reversed_amt = redeemed * reversal_ratio
     after_reversal = redeemed - reversed_amt
-    cb = min(after_reversal, cap)
+    capped_amount = max(0.0, after_reversal - cap)
+    cash_redeemed = after_reversal - capped_amount         # 实际支付的现金（封顶内）
+    cb = cash_redeemed
+    # 负债余额：Earned 形成负债，Expired 释放、现金兑换与超额封顶冲减；
+    # 在 redemption+expired=1 约束下，余额等于被冲回的权益（Reversed）。
+    liability_balance = earned - expired - cash_redeemed - capped_amount
     accrued = redeemed  # 兼容旧字段名（旧 accrued = theoretical×claim）
     effective = (cb / spend) if spend > 0 else 0.0
     cb_report = spend * flat["product.cashback_effective"]
@@ -275,6 +321,16 @@ def cb_breakdown(spend: float, flat: dict, strict: dict) -> dict:
         "after_reversal": after_reversal,
         "annual_cap": cap,
         "capped": after_reversal > cap,
+        # v1.3.0（P1）：现金成本与权益负债分列，不再混为一个数字
+        "earned_liability": earned,
+        "cash_redeemed": cash_redeemed,
+        "expired_liability": expired,
+        "reversed_amount": reversed_amt,
+        "capped_amount": capped_amount,
+        "liability_balance": liability_balance,
+        "cash_cost": cb,
+        "liability_identity_ok": abs(liability_balance - (
+            earned - expired - cash_redeemed - capped_amount)) < 1e-9,
         # 兼容字段
         "accrued": accrued,
         "cashback_strict": cb,

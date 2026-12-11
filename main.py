@@ -62,7 +62,7 @@ def main() -> int:
         # v1.2.3（P0-1）：两个入口共用同一套数据接入规则（结构/取值/日期/严格转换）
         load = I.load_and_validate_observations(str(csv_path), cfg, force=args.force_observations)
         if load["blocked"]:
-            print(f"\n[CSV BLOCK] 观测数据校验未通过（{len(load['issues'])} 项）：")
+            print(f"\n[CSV BLOCK] 观测数据接入/校验未通过（状态={load['input_state']}，{len(load['issues'])} 项）：")
             for kind, msg in load["issues"]:
                 print(f"  - [{kind}] {msg}")
             print("\n  已阻断数据接入（默认）。修正 CSV 后重试；")
@@ -292,22 +292,25 @@ def main() -> int:
     print(f"    → strict IC {fmt_m(ic['ic_strict'])} vs report {fmt_m(ic['ic_report'])} "
           f"(report 高估 {fmt_m(ic['delta'])})")
 
-    # ---------- 8c. 订阅权益经济 + 用户群体模型（v1.2.3 P2）----------
+    # ---------- 8c. 订阅权益经济 + 用户群体模型（v1.3.0）----------
     hr("8c. 订阅权益经济 + 用户群体加权 · Subscription & Cohort Economics")
     cohort_cfg = CE.load_cohort(str(ROOT))
     cr = CE.run_cohorts(flat, strict_flat, cohort_cfg)
     cs = cr["summary"]
-    print("  用户侧 Benefit = ΔInterest + ΔCashback；NetBenefit = Benefit − 订阅费")
+    print("  用户侧两类指标（v1.3.0 分离）：")
+    print("    · 产品净惠  = X Money 相对市场的整体收益 − 订阅费（是否值得用 X Money）")
+    print("    · 订阅增量  = 同资格非订阅对照下订阅带来的增量 − 订阅费（是否值得付费订阅）")
     print("  平台侧 IncrementalValue = 增量订阅 + 增量资金收益 + 增量IC − 增量利息 − 增量返现 − 增量运营")
-    print(f"  {'类型':<22}{'人数':>9}{'用户净惠':>12}{'平台增量':>12}{'全量贡献':>12}{'加权全量':>16}")
+    print(f"  {'类型':<22}{'人数':>9}{'产品净惠':>12}{'订阅增量':>12}{'平台增量':>12}{'全量贡献':>12}{'加权全量':>16}")
     def fmt_big(v):
         return f"{v/1e6:>+,.1f}M" if abs(v) >= 1e6 else f"{v:>+,.0f}"
     for x in cr["rows"]:
         print(f"  {x['label']:<22}{x['users']:>9,}{fmt_m(x['user']['net_benefit']):>12}"
+              f"{fmt_m(x['subscription']['incremental_benefit']):>12}"
               f"{fmt_m(x['platform']['incremental_value']):>12}"
               f"{fmt_m(x['full']['net_contribution_strict']):>12}"
               f"{fmt_big(x['weighted']['full_contribution']):>16}")
-    print(f"  {'─'*84}")
+    print(f"  {'─'*96}")
     print(f"  资金池总额 {fmt_big(cs['deposit_pool'])}  支付总额 {fmt_big(cs['payment_volume'])}  "
           f"总人数 {cs['total_users']:,}  户均余额 {fmt_m(cs['avg_balance_per_user'])}")
     print(f"  平台整体全量净贡献 {fmt_big(cs['full_total_contribution'])} "
@@ -315,20 +318,20 @@ def main() -> int:
           f"{'盈利' if cs['profitable'] else '亏损（示意参数下）'}")
     print(f"  权益激励增量总价值 {fmt_big(cs['incremental_total_value'])} "
           f"(人均 {fmt_m(cs['incremental_per_user'])})")
-    print(f"  用户侧净实惠合计 {fmt_big(cs['user_net_benefit_total'])} ← 用户拿到的 Δ利息+Δ返现−订阅费")
+    print(f"  产品口径净实惠合计 {fmt_big(cs['user_net_benefit_total'])} ← X Money vs 市场（非订阅增量口径）")
     print("  注：D 类（DD 免订阅拿 6%）用户净惠最高却零订阅费——最伤路径在群体层面被放大。")
     print("  五类用户参数均为 assumed 示意值，整体盈亏仅为结构性演示，非 X Money 实际经营结论。")
 
     # ---------- 8c-2. 盈亏平衡点 / 付费免费对照 / 激励有效性 / 规模效应 ----------
-    hr("8c-2. 盈亏平衡点 · 付费/免费对照 · 激励有效性 · 规模效应（v1.2.4 补齐）")
+    hr("8c-2. 盈亏平衡点 · 付费/免费对照 · 激励有效性 · 规模效应（v1.2.4 引入 / v1.3.0 沿用）")
     be = cr["break_even"]
-    print(f"  {'类型':<22}{'市场APY临界':>14}{'市场返现临界':>14}{'订阅费临界':>14}{'平台可承受APY':>16}")
+    print(f"  {'类型':<22}{'市场APY临界':>14}{'市场返现临界':>14}{'产品订阅费临界':>16}{'平台可承受APY':>16}")
     for x in be:
         f = lambda v: "—" if v is None else f"{v*100:>13.2f}%"
-        f_fee = lambda v: f"{v:>13,.0f}"
+        f_fee = lambda v: f"{v:>15,.0f}"
         print(f"  {x['cohort']:<22}{f(x['break_even_market_apy']):>14}"
               f"{f(x['break_even_market_cashback']):>14}"
-              f"{f_fee(x['break_even_subscription_fee']):>14}"
+              f"{f_fee(x['break_even_subscription_fee']):>16}"
               f"{f(x['platform_break_even_apy']):>16}")
     print("  注：临界值高于当前市场价格/订阅费时用户仍有净惠；平台可承受 APY 为增量价值归零的顶格利率。")
     pv = cr["paid_vs_free"]
@@ -344,12 +347,31 @@ def main() -> int:
           f"({'是' if ie['apy_drives_deposits'] else '否'})；"
           f"返现带来消费增量 {fmt_m(ie['incremental_payment_volume'])} "
           f"({'是' if ie['cashback_drives_spend'] else '否'})；"
-          f"付费用户权益覆盖订阅费 {ie['paid_cohorts_covered']}/{ie['paid_cohorts_total']}")
+          f"付费订阅值得（订阅增量口径）{ie['paid_cohorts_covered']}/{ie['paid_cohorts_total']}；"
+          f"X Money 整体划算（产品口径）{ie['product_worth_cohorts']}/{ie['total_cohorts']}")
     sc = cr["scale_effect"]
     print(f"  规模效应（固定成本 {fmt_m(sc['fixed_cost'])}）："
           + " → ".join(f"{p['scale']}x 人均 {fmt_m(p['full_per_user'])}" for p in sc["points"])
           + f" → {'正向' if sc['positive_scale_effect'] else '无正向'}")
     print(f"  {sc['note']}")
+
+    # ---------- 8c-3. v1.3.0 三层法规与返现负债 ----------
+    hr("8c-3. Interchange 三层判断 · Cashback 负债分列（v1.3.0）")
+    ic3 = sr["ic"]
+    print(f"  Issuer      资产 ${ic3['issuer_assets_billion_usd']:,.0f}B vs 门槛 "
+          f"${ic3['exemption_threshold_billion_usd']:,.0f}B → covered={ic3['issuer_level']['covered_by_asset_size']}")
+    print(f"  Card/Program 项目={ic3['program_level']['card_program']} 依据="
+          f"{ic3['program_level']['statutory_exemption']} → 法定豁免={ic3['program_level']['statutory_exempt']}")
+    print(f"  Transaction 类别={ic3['transaction_level']['txn_category']} 费率调整="
+          f"${ic3['transaction_level']['network_rate_adjustment']:+.3f} → 实际网络费率 "
+          f"${ic3['regulated_network_per_txn']:.3f} / 监管上限 ${ic3['regulated_cap_per_txn']:.3f}")
+    cb3 = sr["cb"]
+    print(f"  Cashback    Earned负债 {fmt_m(cb3['earned_liability'])} / Cash Redeemed "
+          f"{fmt_m(cb3['cash_redeemed'])} / Expired {fmt_m(cb3['expired_liability'])} / "
+          f"Reversed {fmt_m(cb3['reversed_amount'])} / Capped {fmt_m(cb3['capped_amount'])}")
+    print(f"             现金成本 {fmt_m(cb3['cash_cost'])}；负债余额 {fmt_m(cb3['liability_balance'])}"
+          f"（恒等式 {'成立' if cb3['liability_identity_ok'] else '不成立'}）")
+    print("  注：法定豁免必须「法律依据 + 具体卡片/项目」匹配；交易类别只影响费率，不触发豁免。")
 
     # ---------- 9. 回归断言 ----------
     hr("9. 回归校验 (与 v1.2.0 report 基线期望值对比)")

@@ -1,16 +1,17 @@
 {
   "meta": {
     "model_name": "X Money Unit Economics Model",
-    "version": "1.2.4",
+    "version": "1.3.0",
     "calibrated_against": "X Money 公开条款 + 第三方验证 (2026-12-01 ~ 2026-12-10)",
     "previous_calibration": "X Money 支付体系对比分析 v1.2 (2026-09-05)",
-    "description": "基准参数集（report 口径，冻结）。除标注 status=public 的字段外，其余均为示意性假设，不代表 X Money 实际经营数据。v1.2.0 引入双轨口径：本文件为 report 口径，数值与历史版本完全一致；strict 口径承载 9 项审查修正，独立存放于 config/strict_params.json，由 src/strict_engine.py 计算，二者互不覆盖。v1.2.1 仅改 strict 口径（Durbin/Reg II IC 重构、标准化三口径对照、CSV 校验阻断），report 口径数值仍完全冻结。v1.2.3 继续冻结 report 数值，完善 strict（IC 上限治理/法定豁免/Cashback 五段式）并新增订阅权益与群体经济模型（config/cohort_params.json）。v1.2.4 只补齐群体层遗留分析（盈亏平衡点 / 付费-免费对照 / 规模效应 / 激励有效性）与一处有限数校验健壮性，report 口径数值仍完全冻结。",
+    "description": "基准参数集（report 口径，冻结）。除标注 status=public 的字段外，其余均为示意性假设，不代表 X Money 实际经营数据。v1.2.0 引入双轨口径：本文件为 report 口径，数值与历史版本完全一致；strict 口径承载 9 项审查修正，独立存放于 config/strict_params.json，由 src/strict_engine.py 计算，二者互不覆盖。v1.2.1 仅改 strict 口径（Durbin/Reg II IC 重构、标准化三口径对照、CSV 校验阻断），report 口径数值仍完全冻结。v1.2.3 继续冻结 report 数值，完善 strict（IC 上限治理/法定豁免/Cashback 五段式）并新增订阅权益与群体经济模型（config/cohort_params.json）。v1.2.4 补齐群体层遗留分析；v1.3.0 修复 cohort 交易笔数脱节、拆分用户侧收益口径、强化返现负债与 CSV 边界，并将 IC 升级为三层法规模型。report 口径数值始终完全冻结。",
     "conventions": {
       "rate_format": "小数，0.06 表示 6%",
       "period": "年度，除显式标注 _3y 为三年累计",
       "currency": "USD"
     },
     "changelog": [
+      "1.3.0 (2026-12-11): 第五轮审查（report 口径数值继续完全冻结）——① P0：cohort 交易笔数由自身消费/客单价推导，删除 strict IC 缺笔数默认 1 笔的兜底，零消费零笔数零 IC；增量 IC 使用增量笔数。② 用户侧拆 Product Net Benefit 与 Subscription Incremental Benefit，worth_subscribing 仅取后者（DD 免订阅的 6% 不归因于订阅）。③ 增量资金收益的 full/base 各自计算有效 APY（跨 $150k 分层正确）。④ Cashback 强制 redemption+expired=1 并分列 Earned Liability/Cash Redeemed/Expired/Reversed/Capped/Liability Balance 与现金成本。⑤ CSV 显式区分未指定/文件不存在/空数据行（后两者阻断，force 不可绕过）。⑥ IC 三层法规：Issuer/Card-Program/Transaction，法定豁免须法律依据与项目匹配，txn_category 通过费率调整真正参与计算。strict 145、ingest 76、cohort 95 全绿。",
       "1.2.4 (2026-12-11): 补齐审查清单中 v1.2.3 尚未落地的 P2 遗留项（report 口径冻结、默认数值零回归）：① 用户侧盈亏平衡点——市场 APY / 市场返现 / 订阅费三个解析临界值，及平台可承受 APY 数值解；② 付费 vs 免订阅收益对照，以同余额 A vs D 回答『DD 免订阅是否更容易亏损』，并显式标注群体平均被 E 类长尾稀释；③ 资金池规模效应 0.5/1/2/5x（固定成本摊薄，默认 0）；④ 激励有效性三问（高 APY→沉淀、Cashback→消费、权益覆盖订阅费）。另将 validate_values 的有限数检查改为对所有字段无条件生效。test_cohort 30→58。",
       "1.2.3 (2026-12-11): 第四轮审查——report 口径数值仍完全冻结。P0 数据安全闭环：main/export_html 统一走 ingest.load_and_validate_observations()（消除 HTML 入口宽松转换漏洞）、缺日期行不再静默丢弃、NaN/Infinity 明确拒绝、消费-笔数-客单价严格一致性。P1 模型准确性：Interchange 区分监管上限与实际网络费率（实际收入=min(网络费率,Reg II上限)）、补法定豁免情形（政府项目卡/预付礼卡/小发行机构独立于资产规模）、Cashback 拆五段式（Earned/Redeemed/Expired/Reversed/Capped）；默认参数保证 v1.2.1 数值零回归。P2 商业模型闭环：新增订阅权益经济（用户侧 Benefit/NetBenefit、平台侧 IncrementalValue 六项分解）与五类用户(A-E)群体加权模型（资金池/支付额/平台整体净贡献），新增 config/cohort_params.json + src/cohort_engine.py + tests/test_cohort.py。test_ingest 36→67、test_strict 93→116、test_cohort 30。",
       "1.2.1 (2026-12-11): 三轮审查的 strict 口径深化（report 口径数值仍冻结）。① Durbin IC 重构为交易驱动模型：受限档改用 Regulation II 每笔上限 0.21+0.0005×交易额+0.01 反欺诈（$50 交易=$0.245，旧 0.5%+$0.15=$0.40 明显超标）；豁免档标注为示意发行行费率表；受限/豁免由发行机构资产规模（>$10B covered）判定而非合作银行名；退款按被退交易冲回、拒付按每笔固定费（网络结算口径）、分成后置。② 新增标准化三口径对照表（现金对现金/间接生态/综合价值），headline 差额明确标注为『strict 现金 − report 综合』混合口径，不再当同口径误差。③ CSV 校验从警告升级为阻断：结构/取值失败默认 return 2，apply_overrides 与 time_series 统一用 _coerce_strict，非法布尔抛异常，提供 --force-observations 人工确认开关；日期改真日历校验（拒绝 2026-99-99）。strict 现金净贡献 -$661.23、headline 差额 -$571.23（归因闭合）；test_strict.py 71→93 项。",

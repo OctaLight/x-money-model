@@ -63,8 +63,19 @@ def _uplifts(cohort: dict, benefit: dict) -> tuple:
     return 0.0, 0.0  # 低资格免费用户：视为无权益激励
 
 
+def cohort_txn_count(spend: float, avg_ticket: float) -> float:
+    """由该类用户自身的消费额与客单价推导年交易笔数；零消费→零笔数。"""
+    if spend <= 0 or avg_ticket <= 0:
+        return 0.0
+    return float(spend) / float(avg_ticket)
+
+
 def _cohort_flat(cohort: dict, flat: dict) -> dict:
-    """把某类用户的特征覆盖到 baseline flat 上。"""
+    """把某类用户的特征覆盖到 baseline flat 上。
+
+    v1.3.0（P0）：交易笔数/客单价必须由该 cohort 自身消费推导，
+    不得继承 baseline 的 400 笔 / $50 客单价，否则 IC 与支付规模脱节。
+    """
     q = dict(flat)
     q["behavior.avg_balance"] = cohort["avg_balance"]
     q["behavior.annual_spend"] = cohort["annual_spend"]
@@ -72,15 +83,23 @@ def _cohort_flat(cohort: dict, flat: dict) -> dict:
     q["behavior.is_qualified"] = bool(cohort.get("is_qualified"))
     q["behavior.is_ny_resident"] = False
     q["product.cashback_nominal"] = cohort.get("cashback_nominal", flat["product.cashback_nominal"])
+    avg_ticket = float(cohort.get("avg_ticket", flat.get("payments.avg_ticket", 0.0) or 0.0))
+    q["payments.avg_ticket"] = avg_ticket
+    q["payments.annual_txn_count"] = cohort_txn_count(cohort["annual_spend"], avg_ticket)
     return q
 
 
 def user_benefit_economics(cohort: dict, flat: dict, strict: dict, benefit: dict) -> dict:
-    """用户侧：订阅权益带来的额外价值（审查 P2 第一部分）。
+    """用户侧 · Product Net Benefit：X Money 相对外部市场的整体净收益。
 
     Benefit   = ΔInterest + ΔCashback
     NetBenefit = Benefit − SubscriptionFee
-    增量利息 = balance × (有效APY − 市场利率)；增量返现 = spend × (生效返现 − 市场返现)。
+    增量利息 = balance ×(有效APY − 市场利率)；增量返现 = spend ×(生效返现 − 市场返现)。
+
+    v1.3.0（P1）：本函数**不再给出 worth_subscribing**。
+    它衡量「用不用 X Money」，而非「要不要为 X Money 付费订阅」——
+    D 类通过工资直存即可拿 6%，这部分利息优势不能归因于订阅。
+    订阅是否值得请看 subscription_incremental_benefit()。
     """
     q = _cohort_flat(cohort, flat)
     balance = q["behavior.avg_balance"]
@@ -103,7 +122,60 @@ def user_benefit_economics(cohort: dict, flat: dict, strict: dict, benefit: dict
         "benefit": benefit_total,
         "subscription_fee": fee,
         "net_benefit": net_benefit,
-        "worth_subscribing": net_benefit > 0,
+        "product_net_benefit": net_benefit,
+        "worth_subscribing": None,  # v1.3.0：故意置空，避免把产品收益误当订阅增量收益
+        "metric_scope": "product_vs_market",
+    }
+
+
+def subscription_incremental_benefit(cohort: dict, flat: dict, strict: dict, benefit: dict) -> dict:
+    """用户侧 · Subscription Incremental Benefit：同资格下订阅相对非订阅的增量收益。
+
+    对照状态：相同余额/消费/资格，但假定不订阅——
+      - 订阅费 = 0
+      - 返现档位 = cohort.cashback_nominal_unsubscribed（默认同订阅档，则可回填）
+      - 利率 = 同一有效 APY（工资直存即可获得的 6% 不归因于订阅）
+      - 仅 benefit.subscription_apy_bonus 是订阅专属额外利率（默认 0）
+
+    WorthSubscribing = (ΔInterest_sub + ΔCashback_sub − fee) > 0
+    """
+    q_paid = _cohort_flat(cohort, flat)
+    subscribed = bool(cohort.get("subscribed"))
+    balance = q_paid["behavior.avg_balance"]
+    spend = q_paid["behavior.annual_spend"]
+
+    q_unsub = dict(q_paid)
+    q_unsub["product.premium_annual_fee"] = 0.0
+    q_unsub["product.cashback_nominal"] = float(cohort.get(
+        "cashback_nominal_unsubscribed", cohort.get("cashback_nominal", flat["product.cashback_nominal"])))
+
+    apy_unsub = E.effective_apy(balance, q_unsub)
+    apy_paid = apy_unsub + (float(benefit.get("subscription_apy_bonus", 0.0)) if subscribed else 0.0)
+    cb_unsub = SE.cb_breakdown(spend, q_unsub, strict)["cashback_strict"]
+    cb_paid = SE.cb_breakdown(spend, q_paid, strict)["cashback_strict"]
+
+    delta_interest = balance * (apy_paid - apy_unsub)
+    delta_cashback = cb_paid - cb_unsub
+    before_fee = delta_interest + delta_cashback
+    fee = q_paid["product.premium_annual_fee"]
+    net = before_fee - fee
+    return {
+        "cohort": cohort.get("label", ""),
+        "subscribed": subscribed,
+        "apy_paid": apy_paid,
+        "apy_unsub": apy_unsub,
+        "cashback_paid": cb_paid,
+        "cashback_unsub": cb_unsub,
+        "delta_interest": delta_interest,
+        "delta_cashback": delta_cashback,
+        "incremental_benefit_before_fee": before_fee,
+        "subscription_fee": fee,
+        "incremental_benefit": net,
+        "break_even_subscription_fee": before_fee,
+        "worth_subscribing": (net > 0) if subscribed else False,
+        "metric_scope": "subscription_vs_same_eligibility_unsubscribed",
+        "note": ("同资格非订阅对照：工资直存即可获得的 6% 不计入订阅增量；"
+                 "仅订阅专属利率与返现档位变化计入。"),
     }
 
 
@@ -120,7 +192,6 @@ def platform_incremental_value(cohort: dict, flat: dict, strict: dict, benefit: 
     q = _cohort_flat(cohort, flat)
     balance = q["behavior.avg_balance"]
     spend = q["behavior.annual_spend"]
-    apy = E.effective_apy(balance, q)
 
     b_uplift, s_uplift = _uplifts(cohort, benefit)
     base_balance = balance / (1.0 + b_uplift) if b_uplift > 0 else balance
@@ -133,16 +204,24 @@ def platform_incremental_value(cohort: dict, flat: dict, strict: dict, benefit: 
     sub_ratio = strict.get("attribution.incremental_subscription_ratio", 1.0)
     inc_subscription = sub_total * sub_ratio
 
-    # 增量资金收益与利息成本：用 strict NFC 分项在 full / baseline 余额上的差额
-    nf_full = SE.nfc_breakdown(balance, apy, q, strict)
-    nf_base = SE.nfc_breakdown(base_balance, apy, q, strict)
+    # v1.3.0（P1）：full / baseline 必须各自使用对应余额的有效 APY，
+    # 否则余额跨越 $150k 分层门槛时会把不同利率状态混在同一基线里。
+    apy_full = E.effective_apy(balance, q)
+    apy_base = E.effective_apy(base_balance, q)
+    nf_full = SE.nfc_breakdown(balance, apy_full, q, strict)
+    nf_base = SE.nfc_breakdown(base_balance, apy_base, q, strict)
     inc_funding_revenue = nf_full["net_asset_return"] - nf_base["net_asset_return"]
     inc_interest_cost = nf_full["interest_paid"] - nf_base["interest_paid"]
     # 附属成本（流动性/错配/保险）随余额增量增加，归入增量运营成本的一部分
     inc_ancillary = nf_full["ancillary_total"] - nf_base["ancillary_total"]
 
-    # 增量 IC / 返现：在增量消费上跑 strict 分项
-    ic_inc = SE.ic_breakdown(inc_spend, q, strict)["ic_strict"]
+    # v1.3.0（P0）：增量消费必须对应增量交易笔数，不能沿用全量消费的笔数。
+    avg_ticket = float(q["payments.avg_ticket"])
+    inc_txn_count = cohort_txn_count(inc_spend, avg_ticket)
+    q_inc = dict(q)
+    q_inc["payments.avg_ticket"] = avg_ticket
+    q_inc["payments.annual_txn_count"] = inc_txn_count
+    ic_inc = SE.ic_breakdown(inc_spend, q_inc, strict)["ic_strict"]
     cb_inc = SE.cb_breakdown(inc_spend, q, strict)["cashback_strict"]
 
     # 增量运营成本：按消费增量占基准消费比例分摊 ops（示意）；叠加余额相关附属成本
@@ -169,7 +248,12 @@ def platform_incremental_value(cohort: dict, flat: dict, strict: dict, benefit: 
         "baseline_spend": base_spend,
         "incremental_balance": inc_balance,
         "incremental_spend": inc_spend,
-        "effective_apy": apy,
+        "effective_apy": apy_full,               # 兼容旧字段名（全量余额口径）
+        "effective_apy_full": apy_full,
+        "effective_apy_base": apy_base,
+        "avg_ticket": avg_ticket,
+        "txn_count": float(q["payments.annual_txn_count"]),
+        "incremental_txn_count": inc_txn_count,
         "items": items,
         "incremental_value": value,
         "identity_ok": abs(value - (
@@ -327,7 +411,8 @@ def incentive_effectiveness(rows: list, benefit: dict) -> dict:
     inc_balance = sum(r["platform"]["incremental_balance"] for r in rows)
     inc_spend = sum(r["platform"]["incremental_spend"] for r in rows)
     paid = [r for r in rows if r["subscribed"]]
-    paid_benefit_covered = sum(1 for r in paid if r["user"]["worth_subscribing"])
+    paid_benefit_covered = sum(1 for r in paid if r["subscription"]["worth_subscribing"])
+    product_worth = sum(1 for r in rows if r["user"]["net_benefit"] > 0)
     return {
         "apy_drives_deposits": inc_balance > 0,
         "incremental_deposit_pool": inc_balance,
@@ -337,9 +422,13 @@ def incentive_effectiveness(rows: list, benefit: dict) -> dict:
         "incremental_payment_volume": inc_spend,
         "spend_uplift_paid": benefit["spend_uplift_paid"],
         "spend_uplift_dd_free": benefit["spend_uplift_dd_free"],
+        # v1.3.0：订阅是否值得必须以订阅增量收益为准，不能用产品整体收益
         "benefits_cover_fee": paid_benefit_covered == len(paid) if paid else None,
         "paid_cohorts_covered": paid_benefit_covered,
         "paid_cohorts_total": len(paid),
+        "product_worth_cohorts": product_worth,
+        "total_cohorts": len(rows),
+        "metric_note": "benefits_cover_fee 基于同资格订阅增量；product_worth_cohorts 基于 X Money vs 市场的整体净收益，两者不可混用。",
     }
 
 
@@ -394,6 +483,7 @@ def run_cohorts(flat: dict, strict: dict, cohort_cfg: dict) -> dict:
     rows = []
     for key, spec in cohorts.items():
         ub = user_benefit_economics(spec, flat, strict, benefit)
+        sub = subscription_incremental_benefit(spec, flat, strict, benefit)
         pv = platform_incremental_value(spec, flat, strict, benefit)
         fc = cohort_full_contribution(spec, flat, strict)
         users = int(spec["users"])
@@ -404,7 +494,8 @@ def run_cohorts(flat: dict, strict: dict, cohort_cfg: dict) -> dict:
             "subscribed": bool(spec.get("subscribed")),
             "is_qualified": bool(spec.get("is_qualified")),
             "note": spec.get("note", ""),
-            "user": ub,
+            "user": ub,               # Product Net Benefit（X Money vs 市场）
+            "subscription": sub,      # Subscription Incremental Benefit（订阅 vs 同资格非订阅）
             "platform": pv,
             "full": fc,
             "weighted": {

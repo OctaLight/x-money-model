@@ -90,3 +90,15 @@
   是**模型内部临界值**，不是 X Money 公开承诺或市场报价。
 - 付费 vs 免订阅对照须使用同余额配对（A vs D）；群体整体平均受 E 类低余额长尾影响，不可直接回答
   "免订阅是否更容易亏损"。
+
+## 七、v1.3.0 新增数据的来源边界
+
+- `config/cohort_params.json` 新增的每类 `avg_ticket`、`cashback_nominal_unsubscribed` 与
+  `subscription_apy_bonus` 均为 `assumed` 示意值。交易笔数由消费/客单价推导，不是观测事实。
+- `config/strict_params.json` 新增的 `card_program`、`network_rate_category_adjustments`、
+  `exempt_category_multiplier` 均为 `assumed` 示意值。Regulation II 的监管上限字段仍为 `public`
+  （12 CFR 235.9），但**实际网络费率与豁免资格必须来自具体发行行合同/监管认定**，当前仅为结构演示。
+- Cashback 负债分列（Earned Liability / Cash Redeemed / Expired / Reversed / Capped / Liability Balance）
+  由 assumed 比例推导，恒等式成立不代表真实负债余额；`redemption_ratio + expired_ratio = 1` 为强制约束。
+- CSV 接入状态 `missing_file` / `empty_file` 一律阻断；`not_specified` 才使用基准参数，
+  不存在"悄悄沿用旧基准"的情形。

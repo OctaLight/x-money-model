@@ -218,6 +218,33 @@ def test_unified_loader() -> None:
         chk("缺日期行被保留", len(nd["rows"]), 1)
 
 
+def test_csv_input_states() -> None:
+    """v1.3.0（P1）：未指定 / 文件不存在 / 空数据行 / 正常导入 显式区分。"""
+    print("\n[TEST 10] P1：CSV 接入边界状态（v1.3.0）")
+    cfg = json.loads((ROOT / "config/baseline_params.json").read_text(encoding="utf-8"))
+    none = I.load_and_validate_observations(None, cfg)
+    chk("未指定 CSV → 使用基准不阻断", (none["input_state"], none["blocked"], none["ok"]),
+        ("not_specified", False, True))
+    chk("未指定时无 rows", none["rows"], [])
+    with tempfile.TemporaryDirectory() as td:
+        missing = os.path.join(td, "does_not_exist.csv")
+        miss = I.load_and_validate_observations(missing, cfg)
+        chk("指定不存在文件 → 阻断", (miss["input_state"], miss["blocked"]), ("missing_file", True))
+        chk("不存在文件有接入告警", any("不存在" in m for _, m in miss["issues"]), True)
+        chk("force 也不能绕过文件不存在",
+            I.load_and_validate_observations(missing, cfg, force=True)["blocked"], True)
+        empty = os.path.join(td, "header_only.csv")
+        with open(empty, "w", encoding="utf-8", newline="") as fh:
+            fh.write("as_of,source,confidence,funding_yield\n")
+        emp = I.load_and_validate_observations(empty, cfg)
+        chk("只有表头 → 阻断", (emp["input_state"], emp["blocked"]), ("empty_file", True))
+        chk("空文件有接入告警", any("没有数据行" in m for _, m in emp["issues"]), True)
+        chk("force 也不能绕过空文件",
+            I.load_and_validate_observations(empty, cfg, force=True)["blocked"], True)
+        good = I.load_and_validate_observations(str(ROOT / "data/observations_template.csv"), cfg)
+        chk("正常文件 → loaded 且不阻断", (good["input_state"], good["blocked"]), ("loaded", False))
+
+
 def _raises_ingest(fn) -> bool:
     try:
         fn()
@@ -229,7 +256,8 @@ def _raises_ingest(fn) -> bool:
 def main() -> int:
     for t in (test_read_observations, test_missing_date_not_dropped, test_validate_observations,
               test_diff, test_apply_overrides, test_unknown_columns, test_template_and_time_series,
-              test_finite_numbers, test_spend_txn_consistency, test_unified_loader):
+              test_finite_numbers, test_spend_txn_consistency, test_unified_loader,
+              test_csv_input_states):
         t()
     print()
     print("=" * 70)

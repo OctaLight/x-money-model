@@ -1,11 +1,11 @@
 # X Money 数据分析模型
 
 > 基于《X Money 战略与商业模式分析 v1.2》构建的**可复算、可持续喂数**的四层模型。  
-> **当前版本 1.2.4**（2026-12-11）：report 口径数值仍完全冻结。第四轮审查后三条主线全面落地——
+> **当前版本 1.3.0**（2026-12-11）：report 口径数值仍完全冻结。第五轮审查修复 6 组实质问题——
 > **P0 数据安全闭环**：`main.py` / `export_html.py` 统一走 `ingest.load_and_validate_observations()`，缺日期行不再静默丢弃，NaN/Infinity 明确拒绝，消费-笔数-客单价严格一致性校验；
 > **P1 模型准确性**：Interchange 区分「监管上限」与「实际网络费率」（实际收入 = `min(网络费率, Reg II 上限)`）+ 法定豁免情形（政府卡/预付卡/小发行机构），Cashback 拆五段式（Earned/Redeemed/Expired/Reversed/Capped）；
 > **P2 商业模型闭环**：新增**订阅权益经济**（用户侧 Benefit/NetBenefit + 平台侧 IncrementalValue 六项分解）与**五类用户(A-E)群体加权模型**（资金池/支付额/平台整体净贡献）。
-> **v1.2.4 补齐审查遗留**：用户/平台**盈亏平衡点**（市场 APY、市场返现、订阅费、平台可承受 APY）、**付费 vs 免订阅对照**（同余额 A vs D）、**资金池规模效应**与激励有效性三问。默认参数保证 v1.2.1 数值零回归。
+> **v1.3.0 修复要点**：① cohort 交易笔数由自身消费/客单价推导，删除「缺笔数默认 1 笔」，零消费零 IC；② 用户侧拆**产品净惠**与**订阅增量**（DD 免订阅的 6% 不归因于订阅）；③ 增量资金收益 full/base 各自算有效 APY；④ Cashback 强制比例约束 + 现金/负债分列；⑤ CSV 区分未指定/不存在/空数据行；⑥ Interchange 三层法规判断（Issuer / Card-Program / Transaction）。v1.2.4 的盈亏平衡点、付费对照与规模效应继续保留。默认 report/strict 基线数值零回归。
 
 ---
 
@@ -49,8 +49,8 @@ x-money-model/
 └── tests/
     ├── test_reproduce.py              # 33 项 report 口径回归断言
     ├── test_ingest.py                 # 67 项观测层（统一入口/缺日期/NaN/一致性）
-    ├── test_strict.py                 # 116 项 strict（IC 上限/法定豁免/五段式/三口径）
-    └── test_cohort.py                 # v1.2.3 / v1.2.4：58 项订阅权益 + 群体经济 + 盈亏平衡点 + 对照 + 规模效应
+    ├── test_strict.py                 # 145 项 strict（三层法规/负债分列/五段式/三口径）
+    └── test_cohort.py                 # v1.3.0：95 项订阅权益 + 群体经济 + 收益分离 + 交易联动 + 盈亏平衡点 + 对照 + 规模效应
 ```
 
 ---
@@ -77,8 +77,8 @@ python main.py --no-assert
 # 单独跑测试
 python tests/test_reproduce.py   # 33 项 report 口径回归
 python tests/test_ingest.py      # 67 项观测层（统一入口/缺日期/NaN/一致性）
-python tests/test_strict.py      # 116 项 strict（IC 上限/法定豁免/五段式/三口径/阻断）
-python tests/test_cohort.py      # 58 项订阅权益 + 群体经济 + 盈亏平衡点 + 对照 + 规模效应
+python tests/test_strict.py      # 145 项 strict（三层法规/负债分列/五段式/三口径/阻断）
+python tests/test_cohort.py      # 95 项订阅权益 + 群体经济 + 收益分离 + 交易联动 + 盈亏平衡点 + 对照 + 规模效应
 ```
 
 CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部测试与喂数冒烟。
@@ -166,6 +166,7 @@ strict 口径分项（`src/strict_engine.py`）横跨计算层与群体层，为
 
 | Tag | 日期 | 要点 |
 |---|---|---|
+| `v1.3.0` | 2026-12-11 | 第五轮审查（report 仍冻结）：cohort 交易笔数随消费/客单价联动并去掉默认 1 笔；用户侧拆产品净惠 vs 订阅增量；基准 APY 分层修正；Cashback 比例约束 + 负债/现金分列；CSV 三种边界状态；IC 三层法规（Issuer/Card-Program/Transaction）。默认基线数值零回归；test 76/145/95 |
 | `v1.2.4` | 2026-12-11 | 补齐审查遗留（report 仍冻结）：用户/平台盈亏平衡点（市场 APY / 返现 / 订阅费 / 平台可承受 APY）、付费 vs 免订阅同余额对照（A vs D）、资金池规模效应（固定成本摊薄，默认 0）、激励有效性三问；`validate_values` 有限数检查无条件生效。默认数值零回归；test 67/116/58 |
 | `v1.2.3` | 2026-12-11 | 第四轮审查（report 仍冻结）：P0 统一 CSV 数据出口（两入口同一规则）/缺日期不丢弃/NaN-Inf 拒绝/一致性强校验；P1 IC 区分监管上限与实际网络费率 `min(网络,上限)` + 法定豁免 + Cashback 五段式；P2 订阅权益经济（Benefit/NetBenefit、IncrementalValue 六项）+ 五类用户(A-E)群体加权与资金池分析。默认数值零回归；test 67/116/30 |
 | `v1.2.1` | 2026-12-11 | strict 深化（report 仍冻结）：Durbin IC 重构为 Reg II 交易驱动模型（受限档 $50 交易 $0.40→$0.245）、标准化三口径对照表、CSV 校验阻断机制；strict 现金 −$661.23，headline 差额 −$571.23（标注为混合口径） |
@@ -257,6 +258,18 @@ CLI 第 8c 节 / HTML 第 7c 节展示。示意参数下整体为亏损、用户
 4. **激励有效性三问**（`incentive_effectiveness`）：高 APY 带来资金沉淀（增量余额 +$37,385）、Cashback 带来消费提升（增量消费 +$10,273）、付费用户权益 3/3 覆盖订阅费——均给出布尔结论与 uplift 参数。
 
 CLI 第 8c-2 节 / HTML 第 7c-2 至 7c-4 节展示；`tests/test_cohort.py` 从 30 增至 58 项。
+
+### v1.3.0 修复：第六轮审查的 6 组问题
+report 口径与 strict 基线数值继续冻结；以下改动只修正群体层、数据接入与法规建模的结构性错误。
+
+1. **P0 · 交易笔数联动**：每类用户配置独立 `avg_ticket`（A 50 / B 100 / C 50 / D 50 / E 25），年交易笔数 = 该类消费 ÷ 客单价（A 100 / B 300 / C 500 / D 60 / E 40），不再继承 baseline 的 400 笔；增量 IC 用增量消费 ÷ 客单价对应的增量笔数。`ic_breakdown()` 删除「缺笔数默认 1 笔」，零消费必零交易、零 IC。消费翻倍且客单价不变时，笔数与 IC 同步翻倍。
+2. **P1 · 用户收益口径分离**：`product_net_benefit` = X Money 相对外部市场的整体收益 − 订阅费；`subscription_incremental_benefit` = 同资格非订阅对照下订阅专属利率/返现档的变化 − 订阅费。D 类工资直存即得 6%，该利息不再归因于订阅；`worth_subscribing` 只取订阅增量。默认参数下 A/B/C 产品净惠为正、订阅增量为负（$360 订阅费高于返现档差），这是两个不同的问题。
+3. **P1 · 基准 APY 分层**：`nf_full` 用全量余额的有效 APY，`nf_base` 用基准余额各自的有效 APY；余额跨越 $150k 门槛时不再误用同一利率。
+4. **P1 · Cashback 负债核算**：强制 `redemption_ratio + expired_ratio = 1`（不满足直接拒绝）。输出 Earned Liability / Cash Redeemed / Expired Liability / Reversed Amount / Capped Amount / Liability Balance / Cash Cost 七项分列，现金成本与权益负债不再混为一个数字。
+5. **P1 · CSV 边界**：`input_state` 区分 `not_specified`（用基准）、`missing_file`（阻断）、`empty_file`（阻断）、`loaded`、`invalid`。指定路径不存在或只有表头时双入口均 `exit=2`，`--force` 也不能绕过——避免误以为已导入新数据。
+6. **P1 · IC 三层法规**：Issuer（资产 vs 门槛）→ Card/Program（`statutory_exemption` 必须与 `card_program` 匹配，政府卡/特定预付礼卡不再按大类一刀切）→ Transaction（`txn_category` 通过 `network_rate_category_adjustments` 实际参与网络费率，实际收入 = `min(网络费率, 监管上限)`）。
+
+CLI 第 8c-3 节 / HTML 第 7d 节展示；测试：ingest 67→76、strict 116→145、cohort 58→95。
 
 ### 当前版本局限
 - strict 与群体模型参数均为示意值，填入真实经营数据前只能作敏感性对照

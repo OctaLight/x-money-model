@@ -342,19 +342,22 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
     cohort_cfg = CE.load_cohort(str(ROOT))
     cr = CE.run_cohorts(flat, strict_flat, cohort_cfg)
     cs = cr["summary"]
-    body.append('<h2>7c · 订阅权益经济 + 用户群体加权（v1.2.3）</h2>')
+    body.append('<h2>7c · 订阅权益经济 + 用户群体加权（v1.3.0）</h2>')
     body.append('<p class="footnote">回答商业闭环：平台用 6% APY + Cashback 换取订阅、余额沉淀与消费，'
-                '最终能否整体盈利？用户侧 Benefit = Δ利息+Δ返现，NetBenefit = Benefit−订阅费；'
-                '平台侧 IncrementalValue = 增量订阅+增量资金收益+增量IC−增量利息−增量返现−增量运营。'
-                '五类用户数量/余额/消费/uplift 均为示意值。</p>')
+                '最终能否整体盈利？v1.3.0 起用户侧分为<b>产品净惠</b>（X Money vs 市场）与'
+                '<b>订阅增量</b>（同资格非订阅对照，仅计订阅专属利率/返现档 − 订阅费）；'
+                'D 类工资直存即可拿 6%，不计入订阅价值。平台侧 IncrementalValue = '
+                '增量订阅+增量资金收益+增量IC−增量利息−增量返现−增量运营。五类用户均为示意值。</p>')
     body.append('<table><thead><tr><th>类型</th><th>人数</th><th>余额</th><th>消费</th>'
-                '<th>用户净惠</th><th>平台增量价值</th><th>全量贡献/人</th><th>加权全量贡献</th></tr></thead><tbody>')
+                '<th>产品净惠</th><th>订阅增量</th><th>平台增量价值</th><th>全量贡献/人</th><th>加权全量贡献</th></tr></thead><tbody>')
     for x in cr["rows"]:
         w = x["weighted"]
+        sub = x["subscription"]
         body.append(f'<tr><td>{x["label"]}</td><td>{x["users"]:,}</td>'
                     f'<td>{fmt_money(x["platform"]["balance"])}</td>'
                     f'<td>{fmt_money(x["platform"]["spend"])}</td>'
                     f'<td>{fmt_money(x["user"]["net_benefit"])}</td>'
+                    f'<td class="{"" if sub["incremental_benefit"]>=0 else "neg"}">{fmt_money(sub["incremental_benefit"])}</td>'
                     f'<td class="{"" if x["platform"]["incremental_value"]>=0 else "neg"}">{fmt_money(x["platform"]["incremental_value"])}</td>'
                     f'<td class="neg">{fmt_money(x["full"]["net_contribution_strict"])}</td>'
                     f'<td class="neg">{fmt_money(w["full_contribution"])}</td></tr>')
@@ -365,7 +368,7 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
     body.append(f'<tr><td>总人数 / 户均余额</td><td>{cs["total_users"]:,} / {fmt_money(cs["avg_balance_per_user"])}</td></tr>')
     body.append(f'<tr><td>平台整体全量净贡献</td><td class="neg">{fmt_money(cs["full_total_contribution"])}</td></tr>')
     body.append(f'<tr><td>权益激励增量总价值</td><td class="neg">{fmt_money(cs["incremental_total_value"])}</td></tr>')
-    body.append(f'<tr><td>用户侧净实惠合计</td><td>{fmt_money(cs["user_net_benefit_total"])}</td></tr>')
+    body.append(f'<tr><td>产品口径净实惠合计（非订阅增量）</td><td>{fmt_money(cs["user_net_benefit_total"])}</td></tr>')
     body.append(f'<tr style="font-weight:600;background:#f8fafc"><td>整体结论（示意）</td>'
                 f'<td>{"盈利" if cs["profitable"] else "亏损"}</td></tr>')
     body.append('</tbody></table>')
@@ -374,11 +377,11 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
                 '参数见 config/cohort_params.json。</div>')
 
     # 7c-2 · 盈亏平衡点（v1.2.4 补齐）
-    body.append('<h2>7c-2 · 用户与平台盈亏平衡点（v1.2.4）</h2>')
+    body.append('<h2>7c-2 · 用户与平台盈亏平衡点（v1.2.4 引入 / v1.3.0 沿用）</h2>')
     body.append('<p class="footnote">NetBenefit = 余额×(APY−市场APY) + 消费×(返现−市场返现) − 订阅费。'
                 '临界值为 NetBenefit=0 的旋钮取值；平台可承受 APY 为增量价值归零的顶格利率（数值解）。</p>')
     body.append('<table><thead><tr><th>类型</th><th>市场APY临界</th><th>市场返现临界</th>'
-                '<th>订阅费临界</th><th>平台可承受APY</th></tr></thead><tbody>')
+                '<th>产品订阅费临界</th><th>平台可承受APY</th></tr></thead><tbody>')
     def pct(v):
         return '—' if v is None else f'{v*100:.2f}%'
     for x in cr["break_even"]:
@@ -391,7 +394,7 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
     # 7c-3 · 付费 vs 免费对照 + 激励有效性
     pv = cr["paid_vs_free"]
     dd = pv.get("dd_vs_paid_high_balance")
-    body.append('<h2>7c-3 · 付费 / 免订阅收益对照与激励有效性（v1.2.4）</h2>')
+    body.append('<h2>7c-3 · 付费 / 免订阅收益对照与激励有效性（v1.2.4 引入 / v1.3.0 沿用）</h2>')
     body.append('<table><thead><tr><th>群体</th><th>人数</th><th>人均全量贡献</th>'
                 '<th>人均增量价值</th><th>人均用户净惠</th></tr></thead><tbody>')
     for key, label in (("paid", "付费订阅"), ("free", "免订阅（含长尾）"), ("dd_free", "其中：DD 免订阅拿 6%")):
@@ -415,13 +418,15 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
     body.append(f'<tr><td>Cashback 是否提高消费</td><td>{"是" if ie["cashback_drives_spend"] else "否"}</td>'
                 f'<td>增量消费 {fmt_money(ie["incremental_payment_volume"])}；uplift 付费 '
                 f'{ie["spend_uplift_paid"]*100:.0f}% / DD 免订阅 {ie["spend_uplift_dd_free"]*100:.0f}%</td></tr>')
-    body.append(f'<tr><td>订阅权益能否覆盖订阅费</td><td>{"是" if ie["benefits_cover_fee"] else "否"}</td>'
-                f'<td>付费用户中 {ie["paid_cohorts_covered"]}/{ie["paid_cohorts_total"]} 类 NetBenefit&gt;0</td></tr>')
+    body.append(f'<tr><td>订阅权益能否覆盖订阅费（订阅增量口径）</td>'
+                f'<td>{"是" if ie["benefits_cover_fee"] else "否"}</td>'
+                f'<td>付费用户中 {ie["paid_cohorts_covered"]}/{ie["paid_cohorts_total"]} 类订阅增量&gt;0；'
+                f'产品口径下 {ie["product_worth_cohorts"]}/{ie["total_cohorts"]} 类整体划算（不可混用）</td></tr>')
     body.append('</tbody></table>')
 
     # 7c-4 · 资金池规模效应
     sc = cr["scale_effect"]
-    body.append('<h2>7c-4 · 资金池规模效应（v1.2.4）</h2>')
+    body.append('<h2>7c-4 · 资金池规模效应（v1.2.4 引入 / v1.3.0 沿用）</h2>')
     body.append('<table><thead><tr><th>规模倍数</th><th>用户数</th><th>资金池</th>'
                 '<th>全量净贡献</th><th>人均全量</th><th>每美元存款贡献</th></tr></thead><tbody>')
     for p in sc["points"]:
@@ -434,6 +439,36 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
     body.append(f'<div class="footnote">固定成本 {fmt_money(sc["fixed_cost"])}；'
                 f'{"存在正向规模效应" if sc["positive_scale_effect"] else "无正向规模效应"}。'
                 f'{sc["note"]}</div>')
+
+    # 7d · v1.3.0 三层法规 + 返现负债分列
+    body.append('<h2>7d · Interchange 三层法规判断与 Cashback 负债核算（v1.3.0）</h2>')
+    body.append('<table><thead><tr><th>层级</th><th>判定要素</th><th>当前结果</th></tr></thead><tbody>')
+    il, pl, tl = ic["issuer_level"], ic["program_level"], ic["transaction_level"]
+    body.append(f'<tr><td>1 · Issuer</td><td>发行机构资产 vs 门槛</td>'
+                f'<td>${il["assets_billion_usd"]:,.0f}B vs ${il["exemption_threshold_billion_usd"]:,.0f}B → '
+                f'covered={il["covered_by_asset_size"]}</td></tr>')
+    body.append(f'<tr><td>2 · Card/Program</td><td>法律依据 + 具体卡片项目（必须匹配）</td>'
+                f'<td>{pl["statutory_exemption"]} / {pl["card_program"]} → 豁免={pl["statutory_exempt"]}</td></tr>')
+    body.append(f'<tr><td>3 · Transaction</td><td>交易类别与实际网络费率</td>'
+                f'<td>{tl["txn_category"]}（调整 {tl["network_rate_adjustment"]:+.3f}）→ 网络 '
+                f'${ic["regulated_network_per_txn"]:.3f} / 上限 ${ic["regulated_cap_per_txn"]:.3f}</td></tr>')
+    body.append('</tbody></table>')
+    body.append('<div class="footnote">交易类别只影响费率，不触发法定豁免；'
+                '政府项目卡/特定预付礼卡必须同时匹配 card_program，不能按大类一刀切。</div>')
+    body.append('<table><thead><tr><th>返现分项</th><th>金额</th><th>性质</th></tr></thead><tbody>')
+    for label, key, nature in (
+        ("Earned Liability", "earned_liability", "已形成权益负债"),
+        ("Cash Redeemed", "cash_redeemed", "实际支付现金"),
+        ("Expired Liability", "expired_liability", "过期释放负债"),
+        ("Reversed Amount", "reversed_amount", "退款/拒付冲回"),
+        ("Capped Amount", "capped_amount", "超上限未形成权益"),
+        ("Cash Cost", "cash_cost", "现金成本口径"),
+        ("Liability Balance", "liability_balance", "期末负债余额"),
+    ):
+        body.append(f'<tr><td>{label}</td><td>{fmt_money(cb[key])}</td><td>{nature}</td></tr>')
+    body.append('</tbody></table>')
+    body.append(f'<div class="footnote">负债恒等式 {"成立" if cb["liability_identity_ok"] else "不成立"}；'
+                'redemption_ratio + expired_ratio = 1 已强制约束，比例不匹配直接拒绝计算。</div>')
 
     body.append('<div class="footnote">数据来源边界见 data/PROVENANCE.md；严格参数定义见 config/strict_params.json。</div>')
 
@@ -479,7 +514,7 @@ def main() -> int:
         # v1.2.3（P0-1）：与 main.py 共用统一数据出口，消除宽松转换漏洞
         load = I.load_and_validate_observations(str(csv_path), cfg, force=args.force_observations)
         if load["blocked"]:
-            print(f"[CSV BLOCK] 观测数据校验未通过（{len(load['issues'])} 项）：")
+            print(f"[CSV BLOCK] 观测数据接入/校验未通过（状态={load['input_state']}，{len(load['issues'])} 项）：")
             for kind, msg in load["issues"]:
                 print(f"  - [{kind}] {msg}")
             print("已阻断 HTML 报告生成（与 main.py 同一规则）。修正 CSV 后重试。")

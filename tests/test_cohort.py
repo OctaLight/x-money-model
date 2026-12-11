@@ -56,7 +56,8 @@ def test_user_benefit() -> None:
         round(ub["benefit"] - ub["subscription_fee"], 2), 0.01)
     chk("付费用户订阅费 = 360", ub["subscription_fee"], 360, 1)
     chk("A 类 6% 有效 APY", round(ub["effective_apy"], 4), 0.06, 1e-4)
-    chk("A 类值得订阅", ub["worth_subscribing"], True)
+    chk("产品口径不再给出 worth_subscribing", ub["worth_subscribing"], None)
+    chk("产品口径标记", ub["metric_scope"], "product_vs_market")
     # D 类免订阅：订阅费为 0
     d = cc["cohorts"]["D"]
     ub_d = CE.user_benefit_economics(d, flat, strict, benefit)
@@ -177,8 +178,10 @@ def test_incentive_and_scale() -> None:
         round(ie["incremental_deposit_pool"], 2),
         round(sum(x["platform"]["incremental_balance"] for x in r["rows"]), 2), 0.01)
     chk("返现带来消费提升", ie["cashback_drives_spend"], True)
-    chk("付费权益覆盖订阅费 3/3", (ie["paid_cohorts_covered"], ie["paid_cohorts_total"]), (3, 3))
-    chk("付费侧覆盖结论", ie["benefits_cover_fee"], True)
+    chk("订阅增量视角：付费 0/3 覆盖订阅费", (ie["paid_cohorts_covered"], ie["paid_cohorts_total"]), (0, 3))
+    chk("订阅增量覆盖结论（默认参数）", ie["benefits_cover_fee"], False)
+    chk("产品整体视角：5/5 类划算", (ie["product_worth_cohorts"], ie["total_cohorts"]), (5, 5))
+    chk("指标口径区分说明", bool(ie["metric_note"]), True)
     sc = r["scale_effect"]
     chk("规模点 0.5/1/2/5x", [p["scale"] for p in sc["points"]], [0.5, 1.0, 2.0, 5.0])
     chk("默认固定成本 0 保证零回归", sc["fixed_cost"], 0.0, 1e-9)
@@ -192,9 +195,95 @@ def test_incentive_and_scale() -> None:
     chk("摊薄后人均贡献改善", scaled["full_per_user_change"] > 0, True)
 
 
+def test_base_apy_tier() -> None:
+    print("\n[TEST 8b] P1：基准余额与全量余额各自计算有效 APY（v1.3.0）")
+    flat, strict, cc = base()
+    benefit = CE._benefit_params(cc)
+    high = dict(cc["cohorts"]["A"], avg_balance=180000, annual_spend=5000, avg_ticket=50)
+    pv = CE.platform_incremental_value(high, flat, strict, benefit)
+    chk("基准余额 < $150k 门槛", pv["baseline_balance"] < 150000, True)
+    chk("基准 APY 顶格 6%", round(pv["effective_apy_base"], 4), 0.06, 1e-4)
+    chk("全量余额跨门槛→有效 APY < 6%", pv["effective_apy_full"] < 0.06, True)
+    chk("full/base APY 不同", pv["effective_apy_full"] != pv["effective_apy_base"], True)
+    q = CE._cohort_flat(high, flat)
+    nf_full = SE.nfc_breakdown(pv["balance"], pv["effective_apy_full"], q, strict)
+    nf_base = SE.nfc_breakdown(pv["baseline_balance"], pv["effective_apy_base"], q, strict)
+    chk("增量利息 = 两余额各自利息之差",
+        round(pv["items"]["incremental_interest_cost"], 4),
+        round(nf_full["interest_paid"] - nf_base["interest_paid"], 4), 0.01)
+
+
+def test_subscription_split() -> None:
+    print("\n[TEST 8] P1：Product Net Benefit 与 Subscription Incremental Benefit 分离（v1.3.0）")
+    flat, strict, cc = base()
+    benefit = CE._benefit_params(cc)
+    a, d = cc["cohorts"]["A"], cc["cohorts"]["D"]
+    ub_a = CE.user_benefit_economics(a, flat, strict, benefit)
+    sb_a = CE.subscription_incremental_benefit(a, flat, strict, benefit)
+    chk("A 产品整体净收益为正", ub_a["net_benefit"] > 0, True)
+    chk("A 订阅增量为负（默认返现档差 < $360）", sb_a["incremental_benefit"] < 0, True)
+    chk("订阅收益口径标记", sb_a["metric_scope"],
+        "subscription_vs_same_eligibility_unsubscribed")
+    chk("订阅临界费 = 增量(未扣费)", round(sb_a["break_even_subscription_fee"], 2),
+        round(sb_a["incremental_benefit_before_fee"], 2), 0.01)
+    chk("订阅临界费 < 当前 $360", sb_a["break_even_subscription_fee"] < 360, True)
+    ub_d = CE.user_benefit_economics(d, flat, strict, benefit)
+    sb_d = CE.subscription_incremental_benefit(d, flat, strict, benefit)
+    chk("D 产品净惠很高（工资直存 6%）", ub_d["net_benefit"] > 1000, True)
+    chk("D 订阅增量 = 0（未订阅）", round(sb_d["incremental_benefit"], 6), 0, 1e-6)
+    chk("D 不计入订阅价值判断", sb_d["worth_subscribing"], False)
+    chk("D 同资格非订阅利率仍为 6%", round(sb_d["apy_unsub"], 4), 0.06, 1e-4)
+    # 加入订阅专属利率后，订阅增量应转为正——证明两类指标确实分离
+    boosted = dict(benefit, subscription_apy_bonus=0.07)
+    sb_boost = CE.subscription_incremental_benefit(a, flat, strict, boosted)
+    chk("订阅专属利率 +7% 后值得订阅", sb_boost["worth_subscribing"], True)
+    chk("订阅专属利率不进入产品口径", CE.user_benefit_economics(a, flat, strict, boosted)["net_benefit"] ==
+        CE.user_benefit_economics(a, flat, strict, benefit)["net_benefit"], True)
+
+
+def test_cohort_transactions() -> None:
+    print("\n[TEST 7] P0：cohort 交易笔数/客单价与消费联动（v1.3.0）")
+    flat, strict, cc = base()
+    r = CE.run_cohorts(flat, strict, cc)
+    for row in r["rows"]:
+        spec = cc["cohorts"][row["key"]]
+        expected = spec["annual_spend"] / spec["avg_ticket"]
+        chk(f"{row['key']} 笔数由自身消费/客单价推导", round(row["platform"]["txn_count"], 6),
+            round(expected, 6), 0.01)
+        chk(f"{row['key']} 笔数不等于 baseline 400", row["platform"]["txn_count"] == 400, False)
+    # 增量 IC 必须用增量笔数，而非全量笔数套在增量消费上
+    benefit = CE._benefit_params(cc)
+    a = cc["cohorts"]["A"]
+    pv = CE.platform_incremental_value(a, flat, strict, benefit)
+    q_a = CE._cohort_flat(a, flat)
+    q_inc = dict(q_a)
+    q_inc["payments.annual_txn_count"] = pv["incremental_txn_count"]
+    chk("增量笔数 = 增量消费/客单价", round(pv["incremental_txn_count"], 6),
+        round(pv["incremental_spend"] / a["avg_ticket"], 6), 0.01)
+    chk("增量 IC = 以增量笔数计算", round(pv["items"]["incremental_interchange"], 4),
+        round(SE.ic_breakdown(pv["incremental_spend"], q_inc, strict)["ic_strict"], 4), 0.01)
+    chk("增量笔数 ≠ 全量笔数", pv["incremental_txn_count"] == pv["txn_count"], False)
+    # 零消费 → 零笔数 → 零 IC（不再默认生成 1 笔）
+    zero = dict(a, annual_spend=0)
+    q_zero = CE._cohort_flat(zero, flat)
+    ic_zero = SE.ic_breakdown(0, q_zero, strict)
+    chk("零消费对应零笔数", ic_zero["txn_count"], 0, 1e-9)
+    chk("零交易标记", ic_zero["zero_transaction"], True)
+    chk("零消费 IC = 0", ic_zero["ic_strict"], 0, 1e-9)
+    # 消费翻倍、客单价不变 → 笔数与 IC 同步翻倍
+    dbl = dict(a, annual_spend=a["annual_spend"] * 2)
+    ic1 = SE.ic_breakdown(a["annual_spend"], q_a, strict)["ic_strict"]
+    ic2 = SE.ic_breakdown(dbl["annual_spend"], CE._cohort_flat(dbl, flat), strict)["ic_strict"]
+    ratio = CE.cohort_txn_count(dbl["annual_spend"], a["avg_ticket"]) / \
+        CE.cohort_txn_count(a["annual_spend"], a["avg_ticket"])
+    chk("消费翻倍→笔数翻倍", round(ratio, 6), 2, 1e-9)
+    chk("消费翻倍→IC 翻倍", round(ic2 / ic1, 6), 2, 1e-6)
+
+
 def main() -> int:
     for t in (test_user_benefit, test_platform_incremental, test_cohort_aggregation,
-              test_break_even, test_paid_vs_free, test_incentive_and_scale):
+              test_break_even, test_paid_vs_free, test_incentive_and_scale,
+              test_base_apy_tier, test_subscription_split, test_cohort_transactions):
         t()
     print()
     print("=" * 70)

@@ -181,12 +181,28 @@ def load_and_validate_observations(path: str, cfg: dict, force: bool = False) ->
         "path": path, "rows": [], "ok": True, "issues": [], "blocked": False,
         "latest": None, "overrides": {}, "flat": None, "log": [],
         "diffs": [], "time_series": [], "base_flat": None,
-        "source": "", "provenance": "",
+        "source": "", "provenance": "", "input_state": "not_specified",
     }
+    # v1.3.0（P1）：显式区分「未指定 CSV」「指定但文件不存在」「空数据行」。
+    # 后两者一律阻断，不能悄悄退回 default baseline —— 用户会误以为已导入新数据。
+    if not path:
+        out["source"] = "baseline_params.json"
+        return out
+    if not os.path.isfile(path):
+        out["input_state"] = "missing_file"
+        out["issues"].append(("接入", "指定的 CSV 文件不存在：%s" % path))
+        out["ok"] = False
+        out["blocked"] = True
+        return out
     rows = read_observations(path)
     out["rows"] = rows
     if not rows:
+        out["input_state"] = "empty_file"
+        out["issues"].append(("接入", "CSV 文件存在但没有数据行（空文件或只有表头）：%s" % path))
+        out["ok"] = False
+        out["blocked"] = True
         return out
+    out["input_state"] = "loaded"
 
     struct_issues = validate_observations(rows)
     value_issues = validate_values(rows)
