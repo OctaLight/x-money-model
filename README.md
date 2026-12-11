@@ -1,7 +1,7 @@
 # X Money 数据分析模型
 
 > 基于《X Money 战略与商业模式分析 v1.2》构建的**可复算、可持续喂数**的四层模型。  
-> **当前版本 1.1.1**（2026-12-11）：在 v1.1.0（同步 2026-12 公开产品规则：分层 APY、资格条件、地理例外）之上修复数据契约问题。
+> **当前版本 1.1.2**（2026-12-11）：在 v1.1.0（2026-12 公开产品规则）之上，合并情景扩展（合格/非合格、NY 零利率、返现与订阅敏感性）与数据契约修复（喂数不误报、显示去硬编码、模板对齐）。
 
 ---
 
@@ -48,7 +48,7 @@ x-money-model/
 ## 快速开始
 
 ```bash
-# 复现 v1.1.1 基线数字 + 自动回归校验（12 项主程序断言）
+# 复现 v1.1.2 基线数字 + 自动回归校验（12 项主程序断言）
 python main.py
 
 # 用观测数据覆盖示意值 + 输出时间序列
@@ -107,15 +107,16 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 
 ### 可观测（X 披露后可直接覆盖）
 
-`--csv` 观测文件按白名单覆盖，支持列（即 `OBSERVATION_MAP`，共 23 个）：
+`--csv` 观测文件按白名单覆盖，支持列（即 `OBSERVATION_MAP`，共 25 个）：
 
 | 类别 | 可覆盖列 |
 |---|---|
 | 利率/费率 | `user_apy`, `apy_tier1_rate`, `apy_tier1_cap`, `apy_tier2_rate`, `apy_base_rate`, `funding_yield`, `interchange_rate`, `cashback_nominal`, `cashback_effective` |
 | 收入/成本 | `premium_annual_fee`, `ops_cost_annual`, `risk_cost_annual`, `eco_value_annual` |
-| 行为/余额 | `avg_balance`, `annual_spend`, `avg_ticket`, `annual_txn_count` |
+| 行为/余额 | `avg_balance`, `annual_spend`, `avg_ticket`, `annual_txn_count`, `primary_account_ratio` |
+| 资格/地理 | `is_qualified`, `is_ny_resident`（bool：`true`/`false`） |
 | LTV | `ltv_base_3y`, `ltv_money_3y`, `ltv_incremental_3y`, `ltv_horizon_years` |
-| 策略/其他 | `primary_account_ratio`, `min_subsidy_roi` |
+| 策略/其他 | `min_subsidy_roi` |
 
 > ⚠️ 白名单机制：不在上表的列会被忽略，运行时输出 `[WARN] 未知列` 提示（不会静默）。
 > 报告 v1.2 提及但暂未建模的量（如 `total_users` / `tx_volume` / `ad_revenue`）请先映射到上表，或扩展 `OBSERVATION_MAP`。
@@ -148,23 +149,29 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 
 ## 局限与扩展方向
 
-### 当前版本局限（v1.1.1）
+### 当前版本局限（v1.1.2）
 - 单用户模型，未建模用户分层（cashback 重度套利 vs. 普通用户混合）
 - 订阅收入使用单一基准值，未完整区分 Premium / Super / Ultra 多档
 - 地理差异仅标记 NY 零利率，未完整建模各州边际成本差异
 - 时间维度以年度为口径；`--csv` 时输出各观测点的关键指标时间序列（CLI 文本形态，趋势图待下版）
-- 分层 APY 已支持加权有效利率，但资格条件（direct deposit / 订阅档）仍需外部覆盖
+- 分层 APY 与资格/NY 情景已内置（Q/NQ、US_QUAL/NY/NY_NQ、CB_*/SUB_*），但资格判定仍需外部数据喂入（`is_qualified` / `is_ny_resident`）
+
+### 内置情景组（v1.1.2）
+- `BUILTIN_SCENARIOS`：A/B/C/D 四情景（历史基准，保留兼容）
+- `QUALIFICATION_SCENARIOS`：Q（合格 6% 分层）/ NQ（非合格 4% 基础）/ NQ-低订阅（无 Premium）
+- `GEO_SCENARIOS`：US-合格 / NY（0% 利率）/ NY-非合格
+- `SENSITIVITY_SCENARIOS`：CB 高/基准/低（3%/2%/1%）、Sub $395/$360/$0
+- CLI 中显示为第 4b/4c/4d 节；编程接口 `scenarios.run_all_extended(flat)`
 
 ### 推荐下个版本加入
 1. **用户异质性** — 按 `cashback_claim_rate` 把用户分三档（0%/50%/95%）
 2. **季度滚动趋势图** — 在 HTML 报告中渲染时间序列图表（`scenarios.time_series()` 已提供）
 3. **监管路径** — EU EMI 牌照申请状态监测、MiCA 合规成本估算
 4. **竞品基准** — 自动接入 Chime / Robinhood / SoFi 公开利率表
-5. **资格情景** — 合格 vs 非合格用户、NY 居民 0% APY 的独立情景
 
 ---
 
-## 来源标注（v1.1.1 更新）
+## 来源标注（v1.1.2 更新）
 
 - 分层 APY（前 $150k 6% / 超出 4%）、资格条件、NY 零利率：X Money 官方利率页（2026-12-01 生效）
 - Cross River Bank + FDIC / Cash Sweep：官方与第三方验证（2026-12）

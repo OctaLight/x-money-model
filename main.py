@@ -97,9 +97,9 @@ def main() -> int:
                           f"{tr['net_financial_cost']:>+10,.0f}"
                           f"{tr['premium_coverage_point']:>10,.0f}{fmt_m(be):>12}")
 
-    # ---------- 1. 默认情景基线（v1.1.1 校准假设）----------
+    # ---------- 1. 默认情景基线（v1.1.2 校准假设）----------
     r = E.compute_point(flat)
-    hr("1. 单用户年度经济模型（基准情景 · v1.1.1）")
+    hr("1. 单用户年度经济模型（基准情景 · v1.1.2）")
     print(f"  用户 APY (有效) : {E.fmt_pct(r['user_apy'])}")
     print(f"  Funding Yield   : {E.fmt_pct(flat['funding.funding_yield'])}")
     print(f"  净息差          : {E.fmt_pct(r['net_spread'])}")
@@ -145,6 +145,35 @@ def main() -> int:
         print(f"  {s['label']:<22}{sr['funding_yield']:>7.1%}{sr['interchange_rate']:>7.1%}"
               f"{sr['cashback_effective']:>7.1%}{sr['net_financial_cost']:>+10,.0f}{sr['net_contribution']:>+10,.0f}")
 
+    # ---------- 4b. 合格 vs 非合格 ----------
+    hr("4b. 合格 vs 非合格用户 (2026-12 规则)")
+    qsc = S.run_qualification_scenarios(flat)
+    print(f"  {'情景':<28}{'有效APY':>8}{'NFC':>10}{'净贡献':>10}{'说明'}")
+    for s in qsc:
+        sr = s["result"]
+        print(f"  {s['label']:<28}{sr['user_apy']:>7.1%}{sr['net_financial_cost']:>+10,.0f}"
+              f"{sr['net_contribution']:>+10,.0f}  {s['note'][:40]}")
+
+    # ---------- 4c. 地理 / NY 零利率 ----------
+    hr("4c. 地理情景 · NY 零利率")
+    gsc = S.run_geo_scenarios(flat)
+    print(f"  {'情景':<22}{'有效APY':>8}{'NFC':>10}{'净贡献':>10}")
+    for s in gsc:
+        sr = s["result"]
+        print(f"  {s['label']:<22}{sr['user_apy']:>7.1%}{sr['net_financial_cost']:>+10,.0f}"
+              f"{sr['net_contribution']:>+10,.0f}")
+        if "NY" in s["key"]:
+            print(f"      → {s['note']}")
+
+    # ---------- 4d. 返现 / 订阅假设切换 ----------
+    hr("4d. 返现与订阅假设敏感性")
+    ssc = S.run_sensitivity_scenarios(flat)
+    print(f"  {'情景':<28}{'CB':>6}{'Sub':>8}{'净贡献':>10}")
+    for s in ssc:
+        sr = s["result"]
+        print(f"  {s['label']:<28}{sr['cashback_effective']:>5.1%}"
+              f"{sr['subscription']:>8,.0f}{sr['net_contribution']:>+10,.0f}")
+
     # ---------- 5. 敏感性矩阵 ----------
     hr("5. Yield × Cashback 二维敏感性 (公司级 BE)")
     grid = S.sensitivity_grid(flat, metric="break_even_balance")
@@ -186,7 +215,7 @@ def main() -> int:
         print("  ✓ 当前基线下无警示")
 
     # ---------- 9. 回归断言 ----------
-    hr("9. 回归校验 (与 v1.1.1 基线期望值对比)")
+    hr("9. 回归校验 (与 v1.1.2 基线期望值对比)")
     if args.no_assert:
         print("  [SKIP] --no-assert")
         return 0
@@ -237,7 +266,7 @@ def main() -> int:
     if fails:
         print(f"\n  ✗ {len(fails)} 项断言失败: {fails}")
         return 1
-    print(f"\n  ✓ 全部 {n_checks} 项期望值命中。模型已对齐 v1.1.1（2026-12 产品规则 + 契约修复）。")
+    print(f"\n  ✓ 全部 {n_checks} 项期望值命中。模型已对齐 v1.1.2（2026-12 产品规则 + 情景扩展 + 契约修复）。")
     return 0
 
 

@@ -10,7 +10,7 @@ import copy
 from .engine import compute_arbitrage, compute_point
 from .params import OBSERVATION_MAP, _coerce
 
-# 报告 v1.2 第 5.2 节四情景。★ = v1.2 基准
+# 报告 v1.2 第 5.2 节四情景（保留兼容）。★ = 历史基准
 BUILTIN_SCENARIOS = {
     "A": {
         "label": "A（v1.1 原假设）",
@@ -47,6 +47,104 @@ BUILTIN_SCENARIOS = {
             "product.cashback_effective": 0.01,
         },
         "note": "3% 受 MCC 排除与上限约束后的生效费率",
+    },
+}
+
+# v1.1.0 新增：合格 vs 非合格（2026-12 规则）
+QUALIFICATION_SCENARIOS = {
+    "Q": {
+        "label": "Q（合格用户 · 6% 分层）★",
+        "overrides": {
+            "behavior.is_qualified": True,
+            "behavior.is_ny_resident": False,
+            "product.cashback_effective": 0.02,
+        },
+        "note": "订阅或 $1k+ qualifying DD；前 $150k @6%，超出 @4%",
+    },
+    "NQ": {
+        "label": "NQ（非合格用户 · 4% 基础）",
+        "overrides": {
+            "behavior.is_qualified": False,
+            "behavior.is_ny_resident": False,
+            "product.cashback_effective": 0.02,
+            # 非合格用户通常无 Premium 订阅收入，或仅有较低档；此处保守保留订阅但可覆盖
+        },
+        "note": "无订阅且无合格入账 → 整笔余额 4%。可通过 DD 提升到 6%。",
+    },
+    "NQ_LOW_SUB": {
+        "label": "NQ-低订阅（非合格 + 无 Premium）",
+        "overrides": {
+            "behavior.is_qualified": False,
+            "behavior.is_ny_resident": False,
+            "product.premium_annual_fee": 0,
+            "product.cashback_effective": 0.015,
+        },
+        "note": "更接近真实非订阅用户：无年费收入、更低有效返现",
+    },
+}
+
+# v1.1.0 新增：地理 / NY 零利率
+GEO_SCENARIOS = {
+    "US_QUAL": {
+        "label": "US-合格（非 NY）★",
+        "overrides": {
+            "behavior.is_qualified": True,
+            "behavior.is_ny_resident": False,
+        },
+        "note": "默认基准：合格 + 可享受分层 APY",
+    },
+    "NY": {
+        "label": "NY（零利率）",
+        "overrides": {
+            "behavior.is_qualified": True,   # 即使合格也强制 0%
+            "behavior.is_ny_resident": True,
+            "coverage.ny_zero_apy": True,
+        },
+        "note": "官方条款：NY 居民 Stored Value Account 不产生利息。NFC 变为负利差（公司赚息差）。",
+    },
+    "NY_NQ": {
+        "label": "NY-非合格",
+        "overrides": {
+            "behavior.is_qualified": False,
+            "behavior.is_ny_resident": True,
+            "coverage.ny_zero_apy": True,
+            "product.premium_annual_fee": 0,
+        },
+        "note": "NY + 非订阅的极端低成本/零补贴用户",
+    },
+}
+
+# 返现与订阅敏感性（可快速切换假设）
+SENSITIVITY_SCENARIOS = {
+    "CB_HIGH": {
+        "label": "CB-高（有效返现 3%）",
+        "overrides": {"product.cashback_effective": 0.03},
+        "note": "名义上限情景，偏乐观",
+    },
+    "CB_BASE": {
+        "label": "CB-基准（有效返现 2%）★",
+        "overrides": {"product.cashback_effective": 0.02},
+        "note": "v1.1 默认",
+    },
+    "CB_LOW": {
+        "label": "CB-低（有效返现 1%）",
+        "overrides": {"product.cashback_effective": 0.01},
+        "note": "强约束 / 高 MCC 排除情景",
+    },
+    "SUB_395": {
+        "label": "Sub-$395（旧 Premium+）",
+        "overrides": {"product.premium_annual_fee": 395},
+        "note": "v1.0 校准值对照",
+    },
+    "SUB_360": {
+        "label": "Sub-$360（当前基准）★",
+        "overrides": {"product.premium_annual_fee": 360},
+        "note": "v1.1 默认",
+    },
+    "SUB_0": {
+        "label": "Sub-$0（无订阅收入）",
+        "overrides": {"product.premium_annual_fee": 0},
+        "note": "纯 Money 用户 / 非订阅路径",
     },
 }
 
@@ -120,6 +218,33 @@ def arbitrage_ladder(flat: dict, balances=(10000, 100000, 1000000), spend=0.0) -
     只剩订阅收入与净金融成本的对抗。
     """
     return [compute_arbitrage(flat, b, spend) for b in balances]
+
+
+
+
+def run_qualification_scenarios(flat: dict) -> list:
+    """合格 vs 非合格独立情景。"""
+    return run_scenarios(flat, QUALIFICATION_SCENARIOS)
+
+
+def run_geo_scenarios(flat: dict) -> list:
+    """地理 / NY 零利率情景。"""
+    return run_scenarios(flat, GEO_SCENARIOS)
+
+
+def run_sensitivity_scenarios(flat: dict) -> list:
+    """返现与订阅假设快速切换。"""
+    return run_scenarios(flat, SENSITIVITY_SCENARIOS)
+
+
+def run_all_extended(flat: dict) -> dict:
+    """一次跑完历史四情景 + 资格 + 地理 + 敏感性。"""
+    return {
+        "builtin": run_scenarios(flat, BUILTIN_SCENARIOS),
+        "qualification": run_qualification_scenarios(flat),
+        "geo": run_geo_scenarios(flat),
+        "sensitivity": run_sensitivity_scenarios(flat),
+    }
 
 
 def time_series(flat: dict, observations: list) -> list:

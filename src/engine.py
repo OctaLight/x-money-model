@@ -28,23 +28,47 @@ def annualized_incremental_ltv(ltv_incremental_3y: float, horizon_years: float) 
 
 
 def effective_apy(balance: float, p: dict) -> float:
-    """计算给定余额下的有效用户 APY（支持分层）。
+    """计算给定余额下的有效用户 APY（支持分层 + 资格 + 地理例外）。
 
     规则（2026-12-01 起公开条款）：
+    - NY 居民：APY = 0（覆盖一切）
+    - 非合格用户：使用 apy_base_rate（默认 4%），可整体提升到 6% 若标记为合格
     - 合格用户：前 apy_tier1_cap（默认 $150k）按 apy_tier1_rate（6%），超出部分按 apy_tier2_rate（4%）
-    - 若参数中不存在分层字段，则回退到 product.user_apy（兼容旧配置）
-    - 模型默认假设用户为合格非 NY 用户。NY 零利率需在外部覆盖或情景中单独处理。
+    - 兼容旧参数：无分层字段时回退到 product.user_apy
+
+    控制开关（扁平参数）：
+    - coverage.ny_zero_apy / behavior.is_ny_resident = True → 强制 0%
+    - behavior.is_qualified = False → 使用 base rate（无分层加成）
+    - behavior.is_qualified = True（默认）→ 应用分层 6%/4%
     """
-    # 兼容旧参数：无分层字段时直接用 user_apy
+    if balance is None or balance <= 0:
+        return 0.0
+
+    # 地理例外：仅当当前用户被标记为 NY 居民时强制 0%
+    # coverage.ny_zero_apy 只是「规则存在」的元信息，不应用于所有用户
+    if p.get("behavior.is_ny_resident"):
+        return 0.0
+
     tier1 = p.get("product.apy_tier1_rate")
     cap = p.get("product.apy_tier1_cap")
     tier2 = p.get("product.apy_tier2_rate")
-    if tier1 is None or cap is None or tier2 is None or balance <= 0:
+    base = p.get("product.apy_base_rate", 0.04)
+
+    # 是否合格（默认 True，保持与旧基准兼容）
+    is_qualified = p.get("behavior.is_qualified", True)
+    if is_qualified is None:
+        is_qualified = True
+
+    if not is_qualified:
+        # 非合格：整笔余额按 base rate
+        return base if base is not None else p.get("product.user_apy", 0.04)
+
+    # 合格用户：分层
+    if tier1 is None or cap is None or tier2 is None:
         return p.get("product.user_apy", 0.06)
 
     if balance <= cap:
         return tier1
-    # 加权平均有效利率
     interest = cap * tier1 + (balance - cap) * tier2
     return interest / balance
 

@@ -1,22 +1,22 @@
 {
   "meta": {
     "model_name": "X Money Unit Economics Model",
-    "version": "1.1.1",
+    "version": "1.1.2",
     "calibrated_against": "X Money 公开条款 + 第三方验证 (2026-12-01 ~ 2026-12-10)",
     "previous_calibration": "X Money 支付体系对比分析 v1.2 (2026-09-05)",
-    "description": "基准参数集。除标注 status=public 的字段外，其余均为示意性假设，不代表 X Money 实际经营数据。v1.1.1 = v1.1.0 的 2026-12 产品规则 + 契约修复（喂数默认跳过基线断言、显示层去硬编码、观测模板对齐新基准）。",
+    "description": "基准参数集。除标注 status=public 的字段外，其余均为示意性假设，不代表 X Money 实际经营数据。v1.1.2 = v1.1.0 的 2026-12 产品规则（分层 APY / 资格 / 地理例外）+ 资格/NY/敏感性情景扩展 + 数据契约修复（喂数默认跳过基线断言、显示层去硬编码、观测模板对齐新基准）。",
     "conventions": {
       "rate_format": "小数，0.06 表示 6%",
       "period": "年度，除显式标注 _3y 为三年累计",
       "currency": "USD"
     },
     "changelog": [
-      "1.1.1 (2026-12-11): 契约修复——观测模式(--csv)默认跳过基线断言，避免喂数后误报失败；平衡点显示去硬编码；观测模板对齐 v1.1.1 基准并纳入分层 APY 列；新增 5 项数据契约断言。",
+      "1.1.2 (2026-12-11): 合并两条 v1.1.1 修复线——保留情景扩展（合格/非合格、NY 零利率、返现与订阅敏感性；effective_apy 支持 is_qualified / is_ny_resident）并恢复契约修复（--csv 默认跳过基线断言、显示层去硬编码、观测模板对齐 v1.1.2 基准并纳入分层/资格列、+6 项数据契约断言）。",
+      "1.1.1 (2026-12-11): 增加合格 vs 非合格、NY 零利率独立情景；effective_apy 支持 is_qualified / is_ny_resident；返现与订阅敏感性情景组。",
       "1.1.0 (2026-12-11): 引入分层 APY 结构（前 $150k 6% / 超出 4%）、资格条件、NY 零利率；更新来源与覆盖状态；cashback_effective 下调为更保守假设；funding 市场锚点更新。",
       "1.0.0 (2026-09-05): 初始版本，对齐 v1.2 报告。"
     ]
   },
-
   "product": {
     "user_apy": {
       "value": 0.06,
@@ -64,7 +64,11 @@
       "status": "public_approx",
       "source": "X 订阅档公开定价（Premium ≈ $30/月量级；具体档位 Premium / Super / Ultra 有差异）",
       "confidence": "medium",
-      "alternatives": [360, 395, 168],
+      "alternatives": [
+        360,
+        395,
+        168
+      ],
       "note": "v1.0 使用 $395（旧 Premium+）。v1.1 按更接近当前公开档位的 $360 作为基准。改此值会同时影响净贡献、覆盖点与 ROI。"
     },
     "premium_tier_fee": {
@@ -100,7 +104,6 @@
       "note": "★ 所有 LTV / 补贴类指标必须统一到同一期间，否则重演 v1.1 的 8.5x 期间错配"
     }
   },
-
   "funding": {
     "funding_yield": {
       "value": 0.04,
@@ -114,11 +117,15 @@
         "us_avg_savings_apy": 0.0038,
         "x_money_tier2": 0.04
       },
-      "sensitivity": [0.035, 0.04, 0.045, 0.05],
+      "sensitivity": [
+        0.035,
+        0.04,
+        0.045,
+        0.05
+      ],
       "note": "模型净息差 = user effective APY − funding_yield。资金端收益率仍为关键不确定变量。"
     }
   },
-
   "payments": {
     "interchange_rate": {
       "value": 0.005,
@@ -148,7 +155,6 @@
       "confidence": "low"
     }
   },
-
   "costs": {
     "ops_cost_annual": {
       "value": 50,
@@ -167,7 +173,6 @@
       "note": "应从 Gross 升级为 Risk-Adjusted。填入实际风控/欺诈/争议成本后可启用"
     }
   },
-
   "value": {
     "eco_value_annual": {
       "value": 100,
@@ -200,7 +205,6 @@
       "note": "★ 存在未解释残差。$850 应视为乐观情景而非基准情景"
     }
   },
-
   "behavior": {
     "avg_balance": {
       "value": 10000,
@@ -224,9 +228,24 @@
       "source": "主账户 vs 第二钱包占比，无公开数据",
       "confidence": "none",
       "note": "主账户与第二钱包的经济价值差异巨大，是最大未量化变量"
+    },
+    "is_qualified": {
+      "value": true,
+      "unit": "bool",
+      "status": "assumed",
+      "source": "模型默认：用户满足 6% 资格（订阅或 qualifying direct deposit）",
+      "confidence": "medium",
+      "note": "False 时整笔余额按 apy_base_rate（4%）计息。用于「合格 vs 非合格」情景对比。"
+    },
+    "is_ny_resident": {
+      "value": false,
+      "unit": "bool",
+      "status": "assumed",
+      "source": "模型默认非 NY 用户",
+      "confidence": "high",
+      "note": "True 时强制 APY=0（覆盖资格与分层）。对应官方「NY 居民不获得利息」条款。"
     }
   },
-
   "policy": {
     "min_subsidy_roi": {
       "value": 5.0,
@@ -245,7 +264,6 @@
       "note": "小于 0 即意味着当前返现率不可持续"
     }
   },
-
   "coverage": {
     "active_states": {
       "value": 50,

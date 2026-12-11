@@ -48,6 +48,8 @@ OBSERVATION_MAP = {
     "avg_balance": "behavior.avg_balance",
     "annual_spend": "behavior.annual_spend",
     "primary_account_ratio": "behavior.primary_account_ratio",
+    "is_qualified": "behavior.is_qualified",
+    "is_ny_resident": "behavior.is_ny_resident",
     "min_subsidy_roi": "policy.min_subsidy_roi",
 }
 
