@@ -1,14 +1,20 @@
 {
   "meta": {
     "model_name": "X Money Unit Economics Model",
-    "version": "1.0.0",
-    "calibrated_against": "X Money 支付体系对比分析 v1.2 (2026-09-05)",
-    "description": "基准参数集。除标注 status=public 的字段外，其余均为示意性假设，不代表 X Money 实际经营数据。",
+    "version": "1.1.1",
+    "calibrated_against": "X Money 公开条款 + 第三方验证 (2026-12-01 ~ 2026-12-10)",
+    "previous_calibration": "X Money 支付体系对比分析 v1.2 (2026-09-05)",
+    "description": "基准参数集。除标注 status=public 的字段外，其余均为示意性假设，不代表 X Money 实际经营数据。v1.1.1 = v1.1.0 的 2026-12 产品规则 + 契约修复（喂数默认跳过基线断言、显示层去硬编码、观测模板对齐新基准）。",
     "conventions": {
       "rate_format": "小数，0.06 表示 6%",
       "period": "年度，除显式标注 _3y 为三年累计",
       "currency": "USD"
-    }
+    },
+    "changelog": [
+      "1.1.1 (2026-12-11): 契约修复——观测模式(--csv)默认跳过基线断言，避免喂数后误报失败；平衡点显示去硬编码；观测模板对齐 v1.1.1 基准并纳入分层 APY 列；新增 5 项数据契约断言。",
+      "1.1.0 (2026-12-11): 引入分层 APY 结构（前 $150k 6% / 超出 4%）、资格条件、NY 零利率；更新来源与覆盖状态；cashback_effective 下调为更保守假设；funding 市场锚点更新。",
+      "1.0.0 (2026-09-05): 初始版本，对齐 v1.2 报告。"
+    ]
   },
 
   "product": {
@@ -16,42 +22,74 @@
       "value": 0.06,
       "unit": "rate",
       "status": "public",
-      "source": "X Money 官方条款（6% APY）",
+      "source": "X Money 官方利率页（截至 2026-12-01 生效）",
       "confidence": "high",
-      "note": "官方宣传口径。若改为分层 APY / 余额上限，需切换 nonlinear_apy 模式"
+      "note": "合格用户（Premium/Super/Ultra 或满足 $1k+ qualifying direct deposit）在前 $150,000 上的顶格利率。实际有效利率见 effective_apy 计算（分层）。"
+    },
+    "apy_tier1_rate": {
+      "value": 0.06,
+      "unit": "rate",
+      "status": "public",
+      "source": "X Money 官方（2026-12-01）",
+      "confidence": "high",
+      "note": "合格余额的第一档利率"
+    },
+    "apy_tier1_cap": {
+      "value": 150000,
+      "unit": "usd",
+      "status": "public",
+      "source": "X Money 官方（2026-12-01 起生效）",
+      "confidence": "high",
+      "note": "6% APY 适用的余额上限。超出部分按 apy_tier2_rate 计息。"
+    },
+    "apy_tier2_rate": {
+      "value": 0.04,
+      "unit": "rate",
+      "status": "public",
+      "source": "X Money 官方（2026-12-01）",
+      "confidence": "high",
+      "note": "超过 $150k 部分的利率"
+    },
+    "apy_base_rate": {
+      "value": 0.04,
+      "unit": "rate",
+      "status": "public",
+      "source": "X Money 官方",
+      "confidence": "high",
+      "note": "非合格用户（无订阅且无合格入账）的基础利率。可通过 qualifying deposit 提升至 6%。"
     },
     "premium_annual_fee": {
-      "value": 395,
+      "value": 360,
       "unit": "usd_per_year",
-      "status": "public_conflicted",
-      "source": "x.com 订阅页 Premium+ 年费；另有 $168 版本流传",
+      "status": "public_approx",
+      "source": "X 订阅档公开定价（Premium ≈ $30/月量级；具体档位 Premium / Super / Ultra 有差异）",
       "confidence": "medium",
-      "alternatives": [395, 168],
-      "note": "信源冲突。v1.2 按 $395 建模，附录 C 说明 $168 情形。改此值会同时影响净贡献、覆盖点与 ROI"
+      "alternatives": [360, 395, 168],
+      "note": "v1.0 使用 $395（旧 Premium+）。v1.1 按更接近当前公开档位的 $360 作为基准。改此值会同时影响净贡献、覆盖点与 ROI。"
     },
     "premium_tier_fee": {
       "value": 96,
       "unit": "usd_per_year",
       "status": "public",
-      "source": "X Premium 档年费",
+      "source": "X Premium 档年费示意",
       "confidence": "medium",
-      "note": "对应覆盖点 $1,600 = 96 / 6%"
+      "note": "对应覆盖点 $1,600 = 96 / 6%。保留作对照。"
     },
     "cashback_nominal": {
       "value": 0.03,
       "unit": "rate",
       "status": "public",
-      "source": "X Money 卡 nominal 返现率",
+      "source": "X Money 卡 nominal 返现率（up to 3%）",
       "confidence": "high",
-      "note": "名义承诺值，非实际生效值"
+      "note": "名义最高承诺值，受 MCC 排除、资格与上限约束"
     },
     "cashback_effective": {
-      "value": 0.03,
+      "value": 0.02,
       "unit": "rate",
       "status": "assumed",
-      "source": "假设：未考虑 MCC 排除与上限",
+      "source": "保守假设：考虑 MCC 排除、资格条件与实际领取率后的有效费率",
       "confidence": "low",
-      "note": "★ 全模型最敏感参数。v1.2 结论：决定单位经济的不是 APY 而是此值。基准情景 3%，情景 D 取 1%"
+      "note": "★ 全模型最敏感参数。v1.0 用 3%，v1.1 下调至 2% 以反映更现实约束。情景分析仍应测试 1%–3% 区间。"
     },
     "ltv_horizon_years": {
       "value": 3,
@@ -68,15 +106,16 @@
       "value": 0.04,
       "unit": "rate",
       "status": "assumed",
-      "source": "v1.2 校准值。锚定联邦基金利率上沿",
+      "source": "锚定联邦基金利率与市场 HYSA 水平（2026-12）",
       "confidence": "medium",
       "market_anchors": {
-        "fed_funds_target": "3.50%-3.75%",
-        "best_hysa_apy": 0.0421,
-        "us_avg_savings_apy": 0.0038
+        "fed_funds_target": "约 3.75%–4.00% 区间（2026 年末附近）",
+        "best_hysa_apy": 0.042,
+        "us_avg_savings_apy": 0.0038,
+        "x_money_tier2": 0.04
       },
       "sensitivity": [0.035, 0.04, 0.045, 0.05],
-      "note": "v1.1 用 5%，v1.2 下修至 4.0%。净息差由 1% 扩至 2%，金融成本翻倍"
+      "note": "模型净息差 = user effective APY − funding_yield。资金端收益率仍为关键不确定变量。"
     }
   },
 
@@ -91,7 +130,7 @@
         "regulated": 0.005,
         "exempt": 0.011
       },
-      "note": "豁免档实测约 1.10%（Visa 0.80% + $0.15，均笔 $50）。发行行资产 <$10B 时适用"
+      "note": "豁免档实测约 1.10%（Visa 0.80% + $0.15，均笔 $50）。发行行资产 <$10B 时适用。Cross River 作为合作银行的实际档位需持续观察。"
     },
     "avg_ticket": {
       "value": 50,
@@ -123,9 +162,9 @@
       "value": 0,
       "unit": "usd_per_year",
       "status": "assumed",
-      "source": "v1.2 未单列；此处预留以便升级为 Risk-Adjusted Contribution",
+      "source": "预留以便升级为 Risk-Adjusted Contribution",
       "confidence": "none",
-      "note": "报告 5.5 指出应从 Gross 升级为 Risk-Adjusted。填入实际风控/欺诈/争议成本后可启用"
+      "note": "应从 Gross 升级为 Risk-Adjusted。填入实际风控/欺诈/争议成本后可启用"
     }
   },
 
@@ -149,7 +188,7 @@
       "value": 2350,
       "unit": "usd",
       "status": "assumed",
-      "source": "X Money Premium+ 用户 3 年价值",
+      "source": "X Money 用户 3 年价值示意",
       "confidence": "low"
     },
     "ltv_incremental_3y": {
@@ -158,7 +197,7 @@
       "status": "assumed_unverified",
       "source": "= ltv_money_3y - ltv_base_3y",
       "confidence": "low",
-      "note": "★ 存在 $1,315-$1,615 未解释残差（见 5.3.1）。$850 应视为乐观情景而非基准情景"
+      "note": "★ 存在未解释残差。$850 应视为乐观情景而非基准情景"
     }
   },
 
@@ -169,7 +208,7 @@
       "status": "assumed",
       "source": "报告基准情景",
       "confidence": "low",
-      "note": "不可得数据。户均余额与长尾分布无公开来源"
+      "note": "不可得数据。户均余额与长尾分布无公开来源。$10k 仍落在 6% 档内。"
     },
     "annual_spend": {
       "value": 20000,
@@ -184,7 +223,7 @@
       "status": "assumed",
       "source": "主账户 vs 第二钱包占比，无公开数据",
       "confidence": "none",
-      "note": "报告 7.x：主账户与第二钱包的经济价值差异巨大，是最大未量化变量"
+      "note": "主账户与第二钱包的经济价值差异巨大，是最大未量化变量"
     }
   },
 
@@ -209,27 +248,36 @@
 
   "coverage": {
     "active_states": {
-      "value": 41,
+      "value": 50,
       "unit": "count",
-      "status": "public",
-      "source": "州监管机构名录（41 州 + DC）",
-      "confidence": "high"
+      "status": "public_approx",
+      "source": "X Money 已覆盖美国大部分州（含 DC）",
+      "confidence": "medium",
+      "note": "具体州列表以官方为准；部分州可能有额外限制。"
     },
     "ny_ma_live": {
-      "value": false,
+      "value": true,
       "unit": "bool",
       "status": "public",
-      "source": "截至 2026-09 纽约州与马萨诸塞州未上线",
+      "source": "2026 下半年 NY 已可开户（但 NY 居民 APY=0）；MA 等部分州状态需核实",
       "confidence": "high",
-      "note": "两州约占美国人口 8%"
+      "note": "NY 居民不获得 APY / 利息。模型默认用户按合格非 NY 计算。"
+    },
+    "ny_zero_apy": {
+      "value": true,
+      "unit": "bool",
+      "status": "public",
+      "source": "X Money 官方条款",
+      "confidence": "high",
+      "note": "纽约州居民 Stored Value Account 不产生利息。"
     },
     "eu_uk_licence_status": {
       "value": "none_public",
       "unit": "string",
       "status": "public",
-      "source": "截至 2026-08 未见 EMI / MiCA 申请公开提交记录",
+      "source": "截至 2026-12 未见公开 EMI / MiCA 大规模推进记录",
       "confidence": "medium",
-      "note": "v1.2 对评审报告『已确认 EU/UK 扩张』的更正"
+      "note": "仍以美国产品为主。"
     }
   }
 }

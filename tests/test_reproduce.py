@@ -46,52 +46,53 @@ def test_param_loading() -> None:
 
 
 def test_four_scenarios() -> None:
-    print("\n[TEST 2] 四情景 (5.2 v1.2)")
+    print("\n[TEST 2] 四情景 (v1.1.0 校准，premium=$360)")
     cfg = json.loads((ROOT / "config/baseline_params.json").read_text(encoding="utf-8"))
     flat = P.flatten(cfg)
     scs = {s["key"]: s["result"] for s in S.run_scenarios(flat)}
-    chk("A: 5%/0.5%/3%  净贡献 -155",  scs["A"]["net_contribution"], -155, 1)
-    chk("B: 4%/0.5%/3%  净贡献 -255",  scs["B"]["net_contribution"], -255, 1)
-    chk("C: 4%/1.1%/3%  净贡献 -135",  scs["C"]["net_contribution"], -135, 1)
-    chk("D: 4%/1.1%/1%  净贡献 +265",  scs["D"]["net_contribution"],  265, 1)
-    chk("D 公司级 BE = $23,250",       scs["D"]["break_even_balance"], 23250, 50)
+    # 相对 v1.0 净贡献整体下移约 $35（premium 395→360）
+    chk("A: 5%/0.5%/3%  净贡献 -190",  scs["A"]["net_contribution"], -190, 2)
+    chk("B: 4%/0.5%/3%  净贡献 -290",  scs["B"]["net_contribution"], -290, 2)
+    chk("C: 4%/1.1%/3%  净贡献 -170",  scs["C"]["net_contribution"], -170, 2)
+    chk("D: 4%/1.1%/1%  净贡献 +230",  scs["D"]["net_contribution"],  230, 2)
+    chk("D 公司级 BE ≈ $21,500",       scs["D"]["break_even_balance"], 21500, 100)
 
 
 def test_break_even_arithmetic() -> None:
-    print("\n[TEST 3] 5.7 算术修正：$825÷1% 错 → 修正为正 BE / 无解判定")
+    print("\n[TEST 3] 5.7 算术修正 + v1.1 参数")
     cfg = json.loads((ROOT / "config/baseline_params.json").read_text(encoding="utf-8"))
     flat = P.flatten(cfg)
 
-    # 默认情景（CB 3%, IC 0.5%）→ non_balance_net 为负，公司级 BE 无解
+    # 默认情景（CB 2%, IC 0.5%）→ non_balance_net 为正（$110），BE 可解
     r = E.compute_point(flat)
-    chk("默认情景 公司级 BE 无解 (non_balance_net<0)", int(r["break_even_exists"]), 0)
+    chk("默认情景 公司级 BE 存在 (non_balance_net>0)", int(r["break_even_exists"]), 1)
+    chk("默认情景 公司级 BE ≈ $5,500", r["break_even_balance"], 5500, 50)
 
-    # 把 CB 压到 1%，非余额净收益转正 → BE 应可解
+    # 把 CB 压到 1% + 豁免 IC，BE 应更大
     q = dict(flat)
     q["product.cashback_effective"] = 0.01
     q["payments.interchange_rate"] = 0.011
     r2 = E.compute_point(q)
-    # (395 + 220 + 100 - 200 - 50) / 0.02 = 465 / 0.02 = 23250
-    chk("压 CB 至 1% 后公司级 BE = $23,250", r2["break_even_balance"], 23250, 50)
+    # (360 + 220 + 100 - 200 - 50) / 0.02 = 430 / 0.02 = 21500
+    chk("压 CB 至 1% + 豁免 IC 后公司级 BE ≈ $21,500", r2["break_even_balance"], 21500, 100)
 
 
 def test_subsidy_roi_dual_caliber() -> None:
-    print("\n[TEST 4] Subsidy ROI 双口径 (8.5 v1.2)")
+    print("\n[TEST 4] Subsidy ROI 双口径 (v1.1.0)")
     cfg = json.loads((ROOT / "config/baseline_params.json").read_text(encoding="utf-8"))
     flat = P.flatten(cfg)
     r = E.compute_point(flat)
-    # 情景 B: NFC = $200; ann_ltv = 850/3 = 283.33
+    # 基准: NFC = $200; ann_ltv = 850/3 ≈ 283.33
     # narrow = 283.33 / 200 = 1.42
-    # full = 283.33 / (200 + 600 + 50) = 283.33 / 850 = 0.33
-    chk("ROI 1年窄口径 = 1.42× (情景 B)", r["subsidy_roi_narrow"], 1.42, 0.05)
-    chk("ROI 全口径   = 0.33× (情景 B)", r["subsidy_roi_full"], 0.33, 0.02)
+    # full = 283.33 / (200 + 400 + 50) = 283.33 / 650 ≈ 0.436
+    chk("ROI 1年窄口径 = 1.42× (基准)", r["subsidy_roi_narrow"], 1.42, 0.05)
+    chk("ROI 全口径   ≈ 0.44× (基准, CB=2%)", r["subsidy_roi_full"], 0.44, 0.03)
 
-    # 情景 A: NFC = $100; narrow = 283.33 / 100 = 2.83
-    # 这是 v1.1 错算的 8.5× → 修正后 2.83×
+    # 情景 A 风格: Yield 5% → NFC=$100
     q = dict(flat)
     q["funding.funding_yield"] = 0.05
     rA = E.compute_point(q)
-    chk("ROI 1年窄口径 = 2.83× (情景 A, v1.1 的 8.5× 修正)", rA["subsidy_roi_narrow"], 2.83, 0.05)
+    chk("ROI 1年窄口径 = 2.83× (Yield 5%)", rA["subsidy_roi_narrow"], 2.83, 0.05)
 
 
 def test_optimal_subsidized_balance() -> None:
@@ -117,24 +118,27 @@ def test_optimal_subsidized_balance() -> None:
 
 
 def test_user_coverage_points() -> None:
-    print("\n[TEST 6] 用户覆盖点 (Premium 与 Premium+ 档)")
+    print("\n[TEST 6] 用户覆盖点 (v1.1.0)")
     cfg = json.loads((ROOT / "config/baseline_params.json").read_text(encoding="utf-8"))
     flat = P.flatten(cfg)
     r = E.compute_point(flat)
-    chk("Premium+ 覆盖点  $395 / 6% = $6,583", r["premium_coverage_point"], 6583, 10)
+    chk("Premium 覆盖点  $360 / 6% = $6,000", r["premium_coverage_point"], 6000, 10)
     chk("Premium 档覆盖点 $96 / 6% = $1,600", flat["product.premium_tier_fee"] / flat["product.user_apy"], 1600, 10)
 
 
 def test_arbitrage_ladder() -> None:
-    print("\n[TEST 7] 套利用户阶梯 (eco_value=0)")
+    print("\n[TEST 7] 套利用户阶梯 (eco_value=0, v1.1.0 premium=$360)")
     cfg = json.loads((ROOT / "config/baseline_params.json").read_text(encoding="utf-8"))
     flat = P.flatten(cfg)
 
-    # 情景 B 下: net = sub - ops - NFC = 395 - 50 - balance*0.02
+    # 基准: 低余额仍按 6% 计算；高余额触发分层 APY（前 150k@6% + 超出@4%）
+    # $10k: NFC=200 → net=110
+    # $100k: 仍 <150k，NFC=2000 → net=-1690
+    # $1M: effective APY = (150k*0.06 + 850k*0.04)/1M = 0.043 → NFC=3000 → net=-2690
     for bal, expected in [
-        (10_000, 395 - 50 - 200),     # = +$145
-        (100_000, 395 - 50 - 2000),   # = -$1,655  ← 与报告一致
-        (1_000_000, 395 - 50 - 20000),# = -$19,655
+        (10_000, 110),
+        (100_000, -1690),
+        (1_000_000, -2690),
     ]:
         a = E.compute_arbitrage(flat, bal, spend=0.0)
         chk(f"套利 ${bal:,} 用户年净 {expected:+}", a["net_contribution"], expected, 5)

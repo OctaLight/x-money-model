@@ -1,6 +1,7 @@
 # X Money 数据分析模型
 
-> 基于《X Money 战略与商业模式分析 v1.2》构建的**可复算、可持续喂数**的四层模型。
+> 基于《X Money 战略与商业模式分析 v1.2》构建的**可复算、可持续喂数**的四层模型。  
+> **当前版本 1.1.1**（2026-12-11）：在 v1.1.0（同步 2026-12 公开产品规则：分层 APY、资格条件、地理例外）之上修复数据契约问题。
 
 ---
 
@@ -8,7 +9,7 @@
 
 把报告里散落的示意假设和公式抽离出来，变成：
 
-1. **可复算** — 用代码精确复现 v1.2 全部关键数字，支持断言回归
+1. **可复算** — 用代码精确复现关键数字，支持断言回归
 2. **可喂数** — 把 X 后续披露的真实季度数据喂入，自动覆盖示意值重算
 3. **可扩展** — 新增维度（如新竞品、新情景）只需在 JSON 中加一行
 4. **可解释** — 每个结果都能溯源到一条公式与一组参数
@@ -38,7 +39,7 @@ x-money-model/
 ├── output/
 │   └── model_report.html              # export_html.py 的输出（每次重跑覆盖）
 └── tests/
-    ├── test_reproduce.py              # 23 项回归断言
+    ├── test_reproduce.py              # 24 项回归断言
     └── test_ingest.py                 # 观测层测试：CSV 读取/校验/diff/覆盖集成
 ```
 
@@ -47,16 +48,17 @@ x-money-model/
 ## 快速开始
 
 ```bash
-# 复现报告 v1.2 全部数字 + 自动回归校验
+# 复现 v1.1.1 基线数字 + 自动回归校验（12 项主程序断言）
 python main.py
 
 # 用观测数据覆盖示意值 + 输出时间序列
+# 注：观测模式默认跳过基线回归断言（参数已被覆盖，基线期望值不适用，避免误报失败）
 python main.py --csv data/your_quarterly_data.csv
 
 # 跳过回归断言（只想看数字）
 python main.py --no-assert
 
-# 单独跑回归测试（23 项断言）
+# 单独跑回归测试（24 项断言）
 python tests/test_reproduce.py
 
 # 单独跑观测层测试（CSV 读取/校验/diff/覆盖）
@@ -97,19 +99,19 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 > 参数键名以 `config/baseline_params.json` 与 `src/params.py` 的 `OBSERVATION_MAP` 为唯一权威，本文档与其保持一致。
 
 ### 示意假设（不可得，需定期回校）
-- `premium_annual_fee`: Premium+ 年化收入（当前 $395，注：另有 $168 版本在流传）
-- `cashback_nominal` / `cashback_effective`: 名义与实际生效费率（3% 名义 vs 1–2% 实际）
+- `premium_annual_fee`: 订阅年化收入（v1.1 基准 $360，档位有差异）
+- `cashback_nominal` / `cashback_effective`: 名义最高 3%，有效假设 2%（考虑 MCC 与领取率）
 - `interchange_rate`: 受 Durbin 限制的实测互换费率
 - `eco_value_annual`: 含蓄的间接经济价值
 - `ltv_incremental_3y`: 增量 LTV（需 X 不公开）
 
 ### 可观测（X 披露后可直接覆盖）
 
-`--csv` 观测文件按白名单覆盖，支持列（即 `OBSERVATION_MAP`，共 19 个）：
+`--csv` 观测文件按白名单覆盖，支持列（即 `OBSERVATION_MAP`，共 23 个）：
 
 | 类别 | 可覆盖列 |
 |---|---|
-| 利率/费率 | `user_apy`, `funding_yield`, `interchange_rate`, `cashback_nominal`, `cashback_effective` |
+| 利率/费率 | `user_apy`, `apy_tier1_rate`, `apy_tier1_cap`, `apy_tier2_rate`, `apy_base_rate`, `funding_yield`, `interchange_rate`, `cashback_nominal`, `cashback_effective` |
 | 收入/成本 | `premium_annual_fee`, `ops_cost_annual`, `risk_cost_annual`, `eco_value_annual` |
 | 行为/余额 | `avg_balance`, `annual_spend`, `avg_ticket`, `annual_txn_count` |
 | LTV | `ltv_base_3y`, `ltv_money_3y`, `ltv_incremental_3y`, `ltv_horizon_years` |
@@ -146,29 +148,30 @@ CI（`.github/workflows/ci.yml`）会在每次 push / PR 时自动运行全部�
 
 ## 局限与扩展方向
 
-### 当前版本局限
+### 当前版本局限（v1.1.1）
 - 单用户模型，未建模用户分层（cashback 重度套利 vs. 普通用户混合）
-- Premium+ 收入固定，未区分 Premium / Premium+ 两档
-- 无地理分层（NY/MA 未上线 vs. 已上线州的边际成本差异）
+- 订阅收入使用单一基准值，未完整区分 Premium / Super / Ultra 多档
+- 地理差异仅标记 NY 零利率，未完整建模各州边际成本差异
 - 时间维度以年度为口径；`--csv` 时输出各观测点的关键指标时间序列（CLI 文本形态，趋势图待下版）
+- 分层 APY 已支持加权有效利率，但资格条件（direct deposit / 订阅档）仍需外部覆盖
 
 ### 推荐下个版本加入
 1. **用户异质性** — 按 `cashback_claim_rate` 把用户分三档（0%/50%/95%）
 2. **季度滚动趋势图** — 在 HTML 报告中渲染时间序列图表（`scenarios.time_series()` 已提供）
 3. **监管路径** — EU EMI 牌照申请状态监测、MiCA 合规成本估算
 4. **竞品基准** — 自动接入 Chime / Robinhood / SoFi 公开利率表
+5. **资格情景** — 合格 vs 非合格用户、NY 居民 0% APY 的独立情景
 
 ---
 
-## 来源标注
+## 来源标注（v1.1.1 更新）
 
-报告中所有数据的出处（节选）：
-- 6% APY、Cross River Bank：X 官方公告 2026-08
-- 3% Cashback 名义：X 应用注册页面 2026-08
-- 覆盖 41 州 + DC，缺 NY/MA：X 帮助中心地理可用列表
-- Federal Funds Rate 3.50–3.75%：FOMC 2026-09 声明
-- 市场最优 HYSA 4.21%：Bankrate 全国调查 2026-09
+- 分层 APY（前 $150k 6% / 超出 4%）、资格条件、NY 零利率：X Money 官方利率页（2026-12-01 生效）
+- Cross River Bank + FDIC / Cash Sweep：官方与第三方验证（2026-12）
+- 3% Cashback 名义上限：X 卡条款
+- Federal Funds / HYSA 锚点：市场公开数据（2026 年末附近）
 - Durbin 互换费基线 + 豁免档：Federal Reserve Regulation II
+- 早期报告口径：X Money 支付体系对比分析 v1.2（2026-09）
 
 ---
 

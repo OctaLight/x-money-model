@@ -101,13 +101,13 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
     body.append('<div class="grid2">')
     body.append('<div class="box"><div class="kpi-label">基线情景 净贡献</div>'
                 f'<div class="kpi">{fmt_money(r["net_contribution"])}</div>'
-                '<div class="footnote">Premium+$395 − 净息差 − Cashback + IC − Ops</div></div>')
+                f'<div class="footnote">Premium ${flat["product.premium_annual_fee"]:,.0f} − 净息差 − Cashback + IC − Ops</div></div>')
     body.append('<div class="box"><div class="kpi-label">全口径 Subsidy ROI</div>'
                 f'<div class="kpi">{fmt_ratio(r["subsidy_roi_full"])}</div>'
                 '<div class="footnote">ann LTV ÷ (NFC + Cashback + Ops)。&lt; 1 即补贴换不回 1 美元</div></div>')
     body.append('<div class="box"><div class="kpi-label">可承受返现率上限</div>'
                 f'<div class="kpi">{fmt_pct(r["affordable_cashback_rate"])}</div>'
-                '<div class="footnote">当前 3% 名义 vs 上限。缺口 <code>cashback_headroom</code></div></div>')
+                f'<div class="footnote">当前 {fmt_pct(flat["product.cashback_nominal"])} 名义 / {fmt_pct(flat["product.cashback_effective"])} 生效 vs 上限。缺口 <code>cashback_headroom</code></div></div>')
     body.append('<div class="box"><div class="kpi-label">公司级均衡余额</div>'
                 f'<div class="kpi">{fmt_money(r["break_even_balance"])}</div>'
                 '<div class="footnote">非余额净收益 ÷ (APY − Funding)。&lt; 0 时无解</div></div>')
@@ -144,7 +144,7 @@ def render(flat: dict, scs, grid, roi, arb, health, meta: dict) -> str:
                 '÷ (APY − Funding Yield)</div>')
     body.append('<div class="footnote">原报告写 $825÷1% = $8,250 是 10 倍算术错误，'
                 '且分子来源不明。本模型要求 non_balance_net &gt; 0 才存在正 BE，否则判定无解。</div>')
-    body.append('<h3>8.4 用户覆盖点（Premium+）</h3>')
+    body.append('<h3>8.4 用户覆盖点（订阅）</h3>')
     body.append('<div class="formula">BE_user = Subscription ÷ APY '
                 f'= {flat["product.premium_annual_fee"]:.0f} ÷ {flat["product.user_apy"]:.2%} '
                 f'= {fmt_money(r["premium_coverage_point"])}</div>')

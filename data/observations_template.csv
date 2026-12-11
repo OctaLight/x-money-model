@@ -1,4 +1,4 @@
-﻿as_of,source,confidence,user_apy,funding_yield,premium_annual_fee,cashback_effective,interchange_rate,avg_balance,annual_spend,ops_cost_annual,eco_value_annual,note
-2025-12-31,X_Corp_10Q,medium,0.06,0.05,395,0.03,0.005,10000,20000,50,100,v1.1 baseline
-2026-06-30,X_Corp_10Q_FedReanchor,medium,0.06,0.045,395,0.03,0.005,12500,18000,50,100,FOMC cuts 25bp; avg balance +25%
-2026-09-05,reviewer_calibration,high,0.06,0.04,395,0.03,0.005,10000,20000,50,100,"FOMC anchors at 3.50-3.75%, yield 4.0%"
+﻿as_of,source,confidence,user_apy,apy_tier1_rate,apy_tier1_cap,apy_tier2_rate,apy_base_rate,funding_yield,premium_annual_fee,cashback_nominal,cashback_effective,interchange_rate,avg_balance,annual_spend,ops_cost_annual,eco_value_annual,note
+2025-12-31,X_Corp_10Q,medium,0.06,,,,,0.05,395,0.03,0.03,0.005,10000,20000,50,100,v1.0 legacy baseline (flat 6% APY)
+2026-06-30,X_Corp_10Q_FedReanchor,medium,0.06,,,,,0.045,395,0.03,0.03,0.005,12500,18000,50,100,FOMC reanchor; avg balance +25%
+2026-12-01,X_Money_public_terms,high,0.06,0.06,150000,0.04,0.04,0.04,360,0.03,0.02,0.005,10000,20000,50,100,"v1.1.1: tiered APY 6%/4%, premium $360, cashback 2%"

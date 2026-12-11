@@ -1,6 +1,7 @@
 """核心计算引擎。
 
-所有公式与《X Money 支付体系对比分析 v1.2》逐条对齐，数值可复现。
+公式对齐《X Money 支付体系对比分析 v1.2》，并在 v1.1.0 中扩展支持
+2026-12 公开的分层 APY 规则（前 $150k 6% / 超出 4%）。
 
 期间约定（v1.1 的教训已编码进代码）
 ---------------------------------
@@ -26,6 +27,28 @@ def annualized_incremental_ltv(ltv_incremental_3y: float, horizon_years: float) 
     return ltv_incremental_3y / horizon_years
 
 
+def effective_apy(balance: float, p: dict) -> float:
+    """计算给定余额下的有效用户 APY（支持分层）。
+
+    规则（2026-12-01 起公开条款）：
+    - 合格用户：前 apy_tier1_cap（默认 $150k）按 apy_tier1_rate（6%），超出部分按 apy_tier2_rate（4%）
+    - 若参数中不存在分层字段，则回退到 product.user_apy（兼容旧配置）
+    - 模型默认假设用户为合格非 NY 用户。NY 零利率需在外部覆盖或情景中单独处理。
+    """
+    # 兼容旧参数：无分层字段时直接用 user_apy
+    tier1 = p.get("product.apy_tier1_rate")
+    cap = p.get("product.apy_tier1_cap")
+    tier2 = p.get("product.apy_tier2_rate")
+    if tier1 is None or cap is None or tier2 is None or balance <= 0:
+        return p.get("product.user_apy", 0.06)
+
+    if balance <= cap:
+        return tier1
+    # 加权平均有效利率
+    interest = cap * tier1 + (balance - cap) * tier2
+    return interest / balance
+
+
 def net_financial_cost(avg_balance: float, user_apy: float, funding_yield: float) -> float:
     """净金融成本 = 余额 x (用户 APY - 资金收益率)。
 
@@ -39,11 +62,12 @@ def compute_point(p: dict) -> dict:
 
     p 为扁平参数字典（见 params.flatten）。
     """
-    apy = p["product.user_apy"]
+    balance = p["behavior.avg_balance"]
+    # 使用有效 APY（自动处理分层）
+    apy = effective_apy(balance, p)
     yld = p["funding.funding_yield"]
     spread = apy - yld
 
-    balance = p["behavior.avg_balance"]
     spend = p["behavior.annual_spend"]
 
     subscription = p["product.premium_annual_fee"]
@@ -114,7 +138,8 @@ def compute_point(p: dict) -> dict:
 
     result = {
         # 输入
-        "user_apy": apy,
+        "user_apy": apy,                    # 有效 APY（已处理分层）
+        "user_apy_nominal": p.get("product.user_apy", apy),
         "funding_yield": yld,
         "net_spread": spread,
         "avg_balance": balance,

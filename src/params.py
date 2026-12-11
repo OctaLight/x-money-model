@@ -27,6 +27,10 @@ SECTIONS = (
 # 覆盖率：观测 CSV 中的列名 -> 参数路径 "section.key"
 OBSERVATION_MAP = {
     "user_apy": "product.user_apy",
+    "apy_tier1_rate": "product.apy_tier1_rate",
+    "apy_tier1_cap": "product.apy_tier1_cap",
+    "apy_tier2_rate": "product.apy_tier2_rate",
+    "apy_base_rate": "product.apy_base_rate",
     "premium_annual_fee": "product.premium_annual_fee",
     "cashback_nominal": "product.cashback_nominal",
     "cashback_effective": "product.cashback_effective",

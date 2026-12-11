@@ -125,6 +125,10 @@ def test_template_and_time_series() -> None:
     chk("每点含净贡献", all("net_contribution" in t["result"] for t in ts), True)
     chk("首点沿用 v1.1 假设 (yield 5%)", ts[0]["result"]["funding_yield"], 0.05)
     chk("末点与基准一致 (yield 4%)", ts[-1]["result"]["funding_yield"], 0.04)
+    chk("末行 premium 对齐 v1.1.1 ($360)", int(rows[-1]["premium_annual_fee"]), 360)
+    chk("末行 cashback 对齐 v1.1.1 (2%)", float(rows[-1]["cashback_effective"]), 0.02)
+    chk("模板含分层 APY 列", "apy_tier1_cap" in rows[-1], True)
+    chk("末点分层假设不改变小余额有效 APY", round(ts[-1]["result"]["user_apy"], 6), 0.06)
 
 
 def main() -> int:

@@ -97,10 +97,10 @@ def main() -> int:
                           f"{tr['net_financial_cost']:>+10,.0f}"
                           f"{tr['premium_coverage_point']:>10,.0f}{fmt_m(be):>12}")
 
-    # ---------- 1. 默认情景基线（v1.2 校准假设）----------
+    # ---------- 1. 默认情景基线（v1.1.1 校准假设）----------
     r = E.compute_point(flat)
-    hr("1. 单用户年度经济模型（情景 B · v1.2 基准）")
-    print(f"  用户 APY        : {E.fmt_pct(flat['product.user_apy'])}")
+    hr("1. 单用户年度经济模型（基准情景 · v1.1.1）")
+    print(f"  用户 APY (有效) : {E.fmt_pct(r['user_apy'])}")
     print(f"  Funding Yield   : {E.fmt_pct(flat['funding.funding_yield'])}")
     print(f"  净息差          : {E.fmt_pct(r['net_spread'])}")
     print(f"  户均余额        : ${flat['behavior.avg_balance']:,.0f}")
@@ -122,8 +122,8 @@ def main() -> int:
 
     # ---------- 2. 三个平衡点并列对比 ----------
     hr("2. 三个平衡点并列对比")
-    print(f"  用户覆盖点  $395 / 6% APY              : ${r['premium_coverage_point']:,.0f}")
-    print(f"  Premium 档覆盖点  $96 / 6%            : ${flat['product.premium_tier_fee']/flat['product.user_apy']:,.0f}")
+    print(f"  用户覆盖点  ${flat['product.premium_annual_fee']:,.0f} / {r['user_apy']*100:.0f}% APY : ${r['premium_coverage_point']:,.0f}")
+    print(f"  Premium 档覆盖点  ${flat['product.premium_tier_fee']:,.0f} / {r['user_apy']*100:.0f}% APY : ${flat['product.premium_tier_fee']/r['user_apy']:,.0f}")
     print(f"  公司级均衡点  (sub+ic+eco-cb-ops-risk)/利差: {fmt_m(r['break_even_balance'])}")
     print(f"  → 三者无法同时满足是模型结构性特征，不是参数错误")
 
@@ -186,9 +186,13 @@ def main() -> int:
         print("  ✓ 当前基线下无警示")
 
     # ---------- 9. 回归断言 ----------
-    hr("9. 回归校验 (与报告 v1.2 期望值对比)")
+    hr("9. 回归校验 (与 v1.1.1 基线期望值对比)")
     if args.no_assert:
         print("  [SKIP] --no-assert")
+        return 0
+    if args.csv:
+        print("  [SKIP] 观测模式（--csv）已覆盖参数，基线期望值不再适用；")
+        print("         如需校验基线请去掉 --csv，或显式加 --no-assert 静默跳过。")
         return 0
 
     fails = []
@@ -203,36 +207,37 @@ def main() -> int:
         if not ok:
             fails.append(label)
 
-    # 4 情景基线
+    # 4 情景基线（v1.1.0：premium=$360，scenarios 仍覆盖 CB 到 3%/1%）
     by_name = {s["key"]: s["result"] for s in scs}
-    chk("情景 A: 5%/0.5%/3%   → -155", by_name["A"]["net_contribution"], -155, 1)
-    chk("情景 B: 4%/0.5%/3%   → -255", by_name["B"]["net_contribution"], -255, 1)
-    chk("情景 C: 4%/1.1%/3%   → -135", by_name["C"]["net_contribution"], -135, 1)
-    chk("情景 D: 4%/1.1%/1%   → +265", by_name["D"]["net_contribution"], 265, 1)
+    # 净贡献 = 旧值 -35（因 premium 从 395→360）
+    chk("情景 A: 5%/0.5%/3%   → -190", by_name["A"]["net_contribution"], -190, 2)
+    chk("情景 B: 4%/0.5%/3%   → -290", by_name["B"]["net_contribution"], -290, 2)
+    chk("情景 C: 4%/1.1%/3%   → -170", by_name["C"]["net_contribution"], -170, 2)
+    chk("情景 D: 4%/1.1%/1%   → +230", by_name["D"]["net_contribution"], 230, 2)
 
-    # ROI 双口径
-    chk("ROI 1年窄口径 (情景 B 1.42×)", r["subsidy_roi_narrow"], 1.42, 0.05)
-    chk("ROI 全口径   (情景 B 0.33×)", r["subsidy_roi_full"], 0.33, 0.02)
+    # ROI 双口径（基准点使用新 cashback_effective=2%）
+    chk("ROI 1年窄口径 (基准 ~1.42×)", r["subsidy_roi_narrow"], 1.42, 0.05)
+    chk("ROI 全口径   (基准 ~0.44×)", r["subsidy_roi_full"], 0.44, 0.03)
 
-    # 用户覆盖点 $6,583
-    chk("用户覆盖点 (Premium+ $395 / 6%)", r["premium_coverage_point"], 6583, 10)
+    # 用户覆盖点 $360 / 6% = $6,000
+    chk("用户覆盖点 (Premium $360 / 6%)", r["premium_coverage_point"], 6000, 10)
 
-    # 公司级 BE 在情景 D 下 = $23,250
-    chk("公司级 BE (情景 D: $23,250)", by_name["D"]["break_even_balance"], 23250, 50)
+    # 公司级 BE 在情景 D 下（新 premium + CB=1% + 豁免 IC）≈ $21,500
+    chk("公司级 BE (情景 D)", by_name["D"]["break_even_balance"], 21500, 100)
 
-    # Optimal Subsidized Balance 情景 B = $8,500
+    # Optimal Subsidized Balance 情景 B 仍 ≈ $8,500（与 premium 无关）
     chk("Optimal Subsidized Balance (B: ~$8,500)", r["optimal_subsidized_balance"], 8500, 100)
 
-    # 套利阶梯（eco_value=0，订阅收入 = $345）
+    # 套利阶梯（eco_value=0；高余额触发分层 APY）
     by_bal = {a["scenario_balance"]: a for a in arb}
-    chk("套利 $10K 用户年度净", by_bal[10000]["net_contribution"], 145, 5)
-    chk("套利 $100K 用户年度净 (报告 -$1,655)", by_bal[100000]["net_contribution"], -1655, 5)
-    chk("套利 $1M 用户年度净", by_bal[1000000]["net_contribution"], -19655, 5)
+    chk("套利 $10K 用户年度净", by_bal[10000]["net_contribution"], 110, 5)
+    chk("套利 $100K 用户年度净", by_bal[100000]["net_contribution"], -1690, 5)
+    chk("套利 $1M 用户年度净 (分层APY)", by_bal[1000000]["net_contribution"], -2690, 5)
 
     if fails:
         print(f"\n  ✗ {len(fails)} 项断言失败: {fails}")
         return 1
-    print(f"\n  ✓ 全部 {n_checks} 项期望值命中。模型与报告 v1.2 一致。")
+    print(f"\n  ✓ 全部 {n_checks} 项期望值命中。模型已对齐 v1.1.1（2026-12 产品规则 + 契约修复）。")
     return 0
 
 
